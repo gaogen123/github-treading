@@ -1,0 +1,175 @@
+.tag-manager {
+  container-type: inline-size;
+}
+.tag-progress,
+.tag-filters {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink);
+  margin-bottom: 20px;
+}
+.tag-progress {
+  font-size: 13px;
+  gap: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--action);
+  flex-wrap: wrap;
+}
+.tag-progress > span:first-of-type {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  flex: 0 1 auto;
+}
+.tag-progress > span:last-child {
+  white-space: nowrap;
+}
+.tag-progress [data-slot="progress-track"] {
+  height: 6px;
+}
+.tag-filters {
+  flex-wrap: wrap;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--outline);
+}
+.tag-filters button {
+  max-width: 100%;
+  font-size: 13px;
+  gap: 7px;
+}
+.tag-filters [aria-pressed="false"] {
+  background: var(--soft);
+}
+.tag-filters [aria-pressed="false"]:hover {
+  background: var(--muted);
+}
+.tag-filters [aria-pressed="true"] {
+  background: var(--wash);
+  color: var(--action);
+  font-weight: 650;
+}
+.tag-count {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.tag-filters [aria-pressed="false"] .tag-count {
+  color: var(--muted-foreground);
+}
+.tag-project {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(240px, 24%);
+  align-items: center;
+  gap: 20px;
+  min-height: 79px;
+  padding: 12px 20px;
+  transition: background-color 120ms ease-out;
+}
+.tag-project:hover {
+  background: var(--soft);
+}
+.tag-history {
+  display: flex;
+  gap: clamp(24px, 4cqi, 56px);
+  font-size: 12px;
+  color: var(--muted-foreground);
+  text-align: right;
+  white-space: nowrap;
+}
+.tag-history dd {
+  margin-top: 5px;
+  color: var(--foreground);
+  font-size: 13px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.tag-project .repo .summary {
+  display: -webkit-box;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.tag-project > :last-child {
+  justify-self: end;
+  max-width: 100%;
+}
+.tag-project .repo-tag-group {
+  align-items: flex-end;
+}
+.tag-project .repo-tags-editable {
+  justify-content: flex-end;
+}
+@container (max-width: 880px) {
+  .tag-project {
+    grid-template-columns: minmax(0, 1fr) minmax(240px, 32%);
+    row-gap: 5px;
+  }
+  .tag-history {
+    flex-wrap: wrap;
+    gap: 4px 16px;
+    padding-inline-start: 52px;
+  }
+  .tag-history > div {
+    display: flex;
+    align-items: baseline;
+    gap: 5px;
+  }
+  .tag-history dd {
+    font-size: inherit;
+    margin: 0;
+  }
+  .tag-project > :last-child {
+    grid-area: 1 / 2 / 3 / 3;
+  }
+}
+@container (max-width: 660px) {
+  .tag-project {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+    padding: 14px;
+  }
+  .tag-project > :last-child {
+    grid-area: auto;
+    justify-self: stretch;
+    padding-inline-start: 52px;
+  }
+  .tag-project .repo-tag-group {
+    align-items: flex-start;
+  }
+  .tag-project .repo-tags-editable {
+    justify-content: flex-start;
+  }
+  .tag-manager .repo {
+    align-items: start;
+  }
+  .tag-manager .search {
+    flex: 1 1 165px;
+  }
+  .tag-manager .toolbar {
+    margin-bottom: 12px;
+  }
+  .tag-filters {
+    margin-bottom: 14px;
+    padding-bottom: 14px;
+  }
+  .tag-filters button {
+    padding-inline: 10px;
+  }
+}
+@container (max-width: 440px) {
+  .tag-progress {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    row-gap: 6px;
+  }
+  .tag-progress [data-slot="progress"] {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+}
+@container (max-width: 340px) {
+  .tag-history,
+  .tag-project > :last-child {
+    padding-inline-start: 0;
+  }
+}

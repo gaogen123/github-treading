@@ -1,0 +1,32 @@
+# Machine-specific archives, tags, chats and website caches
+/data/
+/tags/
+/chat/
+/web/dist/
+/web/frontend/public/owners/
+/.cache/
+/tmp*/
+/web/tmp*/
+*.lock.tmp
+collect.lock
+*.log
+*.tmp
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Local build and development files
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+node_modules/
+dist/
+*.tsbuildinfo
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

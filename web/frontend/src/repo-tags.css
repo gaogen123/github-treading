@@ -1,0 +1,131 @@
+.repo-tags-editable,
+.repo-tags-compact {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  min-width: 0;
+  max-width: 100%;
+  vertical-align: middle;
+}
+.repo-tags-editable {
+  flex-wrap: wrap;
+}
+.repo-tag-group {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  gap: 4px;
+}
+.tag-confidence {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 600;
+  font-size: 12px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  color: var(--action);
+}
+.repo-tag-group .tag-evidence-trigger {
+  max-width: 100%;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--ink);
+  gap: 6px;
+  padding-inline: 4px;
+}
+.tag-evidence-trigger .tag-confidence {
+  border-right: 1px solid var(--outline);
+  padding-right: 7px;
+  line-height: 1.1;
+}
+.tag-evidence-trigger[aria-expanded="true"] > svg {
+  transform: rotate(180deg);
+}
+.tag-evidence-popover {
+  width: min(22rem, calc(100vw - 24px));
+  max-height: min(90dvh, var(--available-height, 90dvh));
+  gap: 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.tag-evidence {
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.detail-pane .tag-evidence {
+  margin-top: 5px;
+  border-radius: 14px;
+  padding: 12px 14px;
+  background: var(--soft);
+  text-align: left;
+}
+.tag-evidence a {
+  color: var(--action);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  max-width: 100%;
+}
+.tag-evidence a:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.tag-evidence svg {
+  flex-shrink: 0;
+}
+.repo-tag-chip {
+  max-width: 100%;
+  background: var(--wash);
+  color: var(--action);
+}
+.repo-tags-compact {
+  max-width: 34%;
+  flex-shrink: 0;
+}
+.repo-tags-compact .repo-tag-chip {
+  max-width: 7rem;
+  flex-shrink: 1;
+  font-size: 11px;
+  padding-inline: 0.4rem;
+}
+@media (max-width: 767px) {
+  .repo-tags-compact {
+    display: none;
+  }
+}
+.repo-tag-editor {
+  width: min(20rem, calc(100vw - 1.5rem));
+  max-height: min(90dvh, var(--available-height, 90dvh));
+  gap: 0.75rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.repo-tag-editor > * {
+  flex-shrink: 0;
+}
+.repo-tag-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+  margin: -0.25rem;
+  padding: 0.25rem;
+  max-height: min(13rem, 32dvh);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.repo-tag-choices button {
+  max-width: 100%;
+}
+.repo-tag-choices button[aria-pressed="true"] {
+  background: var(--wash);
+  color: var(--action);
+  border-color: color-mix(in oklch, var(--action) 32%, transparent);
+}

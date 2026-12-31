@@ -1,0 +1,204 @@
+.repo {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 13px;
+  text-align: start;
+}
+.repo .owner-image,
+.detail-pane .owner-image {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  overflow: hidden;
+}
+.owner-image::after,
+.owner-image [data-slot="avatar-image"],
+.owner-image [data-slot="avatar-fallback"] {
+  border-radius: inherit;
+  object-fit: cover;
+}
+.repo .project-link {
+  cursor: pointer;
+  display: block;
+  max-width: 100%;
+  line-height: 1.4;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--foreground);
+  text-align: start;
+}
+.repo .project-link span,
+.detail-pane .detail-name span {
+  color: var(--muted-foreground);
+  font-weight: 500;
+}
+.repo .project-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.repo .summary {
+  margin-top: 3px;
+  color: var(--muted-foreground);
+  font-size: 13px;
+  line-height: 1.55;
+  max-width: 100%;
+}
+.language {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.language > i {
+  flex-shrink: 0;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+.bars {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+  align-items: end;
+  gap: min(0.6%, 2px);
+}
+.bars > span {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: end;
+  justify-content: center;
+  background: linear-gradient(to top, var(--border) 1px, transparent 1px);
+}
+.bars > span > i {
+  width: 100%;
+  max-width: 12px;
+  background: var(--primary);
+  border-radius: 3px 3px 1px 1px;
+  opacity: 0.82;
+}
+.bars[data-dense="true"] {
+  gap: 0;
+}
+.bars[data-dense="true"] > span > i {
+  min-width: 1px;
+  border-radius: 0;
+}
+.bars > span:hover {
+  background: var(--muted);
+}
+.bars > span:hover > i {
+  opacity: 1;
+}
+.detail-pane[data-side="right"] {
+  width: min(100vw, 32rem);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.detail-pane .detail-name {
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+.detail-pane .pane-body {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  padding: 16px 24px 36px;
+  font-variant-numeric: tabular-nums;
+}
+.detail-pane .repo-stats {
+  --color-background: var(--background);
+  --color-border: var(--border);
+}
+.detail-pane .meta {
+  display: grid;
+  grid-template-columns:
+    minmax(0, 1.15fr) minmax(max-content, 1fr) minmax(max-content, 0.85fr);
+  gap: 10px;
+  padding: 12px 16px;
+}
+.detail-pane .meta dt {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--ink);
+  font-size: 12px;
+}
+.detail-pane .meta dd {
+  margin-top: 4px;
+  font-size: 16px;
+  font-weight: 650;
+}
+.detail-pane .meta .language {
+  font-size: 14px;
+  white-space: normal;
+}
+.detail-pane .original,
+.detail-pane .history-note {
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--muted-foreground);
+}
+.detail-pane .original summary {
+  cursor: pointer;
+}
+.detail-pane .original p {
+  margin-top: 8px;
+}
+.detail-pane .pane-body > section {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.detail-pane .pane-body h3 {
+  font-size: 15px;
+  line-height: 1.5;
+  font-weight: 600;
+}
+.detail-pane .history-note {
+  margin-top: -7px;
+}
+.detail-pane .records > * {
+  display: grid;
+  width: 100%;
+  grid-template-columns: minmax(90px, 1.7fr) repeat(3, minmax(0, 1fr));
+  align-items: center;
+  text-align: center;
+  padding-inline: 12px;
+  gap: 4px;
+  min-height: 36px;
+}
+.detail-pane .records > div {
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
+.detail-pane .records > * > span:first-child {
+  text-align: start;
+}
+@media (max-width: 440px) {
+  .detail-pane .links-detail > *, .detail-pane .pane-body [aria-pressed] {
+    padding-inline: 10px;
+    font-size: 13px;
+  }
+  .repo {
+    gap: 10px;
+  }
+  .repo .project-link {
+    font-size: 15px;
+  }
+  .detail-pane .pane-body {
+    padding-inline: 16px;
+  }
+  .detail-pane .meta {
+    padding-inline: 12px;
+  }
+  .detail-pane .records > * {
+    padding-inline: 6px;
+  }
+}
