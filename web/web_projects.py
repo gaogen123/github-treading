@@ -37,8 +37,10 @@ def _text(value, limit):
 
 def _cached_site(repo):
     # Populated by repo_sites.py from the links in GitHub's About section.
+    import app_store
     try:
-        sites = _json(_SITES.read_text(encoding="utf-8"))
+        sites = (app_store.state("sites", {})[0] if app_store.enabled() else
+                 _json(_SITES.read_text(encoding="utf-8")))
     except (OSError, ValueError):
         return None
     if isinstance(sites, dict):

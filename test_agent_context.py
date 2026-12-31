@@ -80,7 +80,7 @@ class EvidenceTests(unittest.TestCase):
         snap = json.loads(path.read_bytes())
         snap["lists"]["daily"] = [{"repo": f"x/p{i}"} for i in range(500)]
         path.write_text(json.dumps(snap))
-        text, refs, _ = self.events_for("三榜")
+        text, refs, _ = self.events_for("当天三榜")
         self.assertIn("长度限制", text)
         self.assertEqual([s["period"] for s in refs], ["weekly", "monthly"])
         self.assertIn("[1] 2026-12-29 周榜 [", text)
@@ -89,7 +89,7 @@ class EvidenceTests(unittest.TestCase):
             self.assertEqual(self.events_for("日榜")[1], [])
 
     def test_different_periods(self):
-        c = self.ask("所选榜单中新增 Star 最多的 5 个项目是哪些？列出排名、新增和累计 Star。", "weekly")
+        c = self.ask("当天所选榜单中新增 Star 最多的 5 个项目是哪些？列出排名、新增和累计 Star。", "weekly")
         self.assertEqual(extract(c, "2026-12-29 周榜 [")[1], [2, "Owner/Project", "Python", 115, 224, None, 2])
         self.assertNotIn("2026-12-29 日榜 [", c)
         self.assertNotIn("\nFAKE", c)
@@ -170,7 +170,7 @@ class EvidenceTests(unittest.TestCase):
         snap = json.loads(path.read_bytes())
         snap["lists"]["daily"] = [{"repo": f"x/p{i}", "description": "A" * 900} for i in range(150)]
         path.write_text(json.dumps(snap))
-        c = self.ask("介绍这些项目")
+        c = self.ask("介绍当天这些项目")
         self.assertLessEqual(len(c), LIMIT)
         self.assertIn("长度限制", c)
 

@@ -5,6 +5,7 @@ import logging
 import os
 from pathlib import Path
 import re
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -14,6 +15,8 @@ import requests
 from lxml import html
 
 ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT / "web"))
+import app_store
 REPO = re.compile(r"[a-zA-Z0-9][\w-]*/[\w.-]+", re.ASCII)
 local = threading.local()
 stop = threading.Event()
@@ -21,11 +24,13 @@ stop = threading.Event()
 
 def ordered_repos(data):
     seen = set()
-    for path in sorted(data.glob("????-??-??.json"), reverse=True):
-        if path.is_symlink():
+    remote = app_store.all_snapshots() if app_store.enabled() else None
+    paths = (reversed(remote) if remote is not None else sorted(data.glob("????-??-??.json"), reverse=True))
+    for path in paths:
+        if remote is None and path.is_symlink():
             continue
         try:
-            lists = json.loads(path.read_bytes())['lists']
+            lists = (remote[path] if remote is not None else json.loads(path.read_bytes()))['lists']
             for period in ('daily', 'weekly', 'monthly'):
                 for row in lists[period]:
                     repo = row['repo']
@@ -33,7 +38,7 @@ def ordered_repos(data):
                         seen.add(repo.lower())
                         yield repo
         except (ValueError, OSError, KeyError, TypeError):
-            logging.warning("Skipped invalid archive %s", path.name)
+            logging.warning("Skipped invalid archive %s", path if remote is not None else path.name)
 
 
 def about(content):
@@ -95,7 +100,10 @@ def save(output, sites):
 
 
 def update(data, output, limit, workers, refresh=0):
-    sites = json.loads(output.read_bytes()) if output.is_file() else {}
+    if app_store.enabled():
+        sites, revision = app_store.state("sites", {})
+    else:
+        sites = json.loads(output.read_bytes()) if output.is_file() else {}
     repos = {r.lower(): r for r in ordered_repos(data)}
     # Check newly listed projects first. Rotate through older entries to catch
     # changed links and projects which have since added a website.
@@ -111,7 +119,10 @@ def update(data, output, limit, workers, refresh=0):
                 if result:
                     sites.pop(result[0], None)
                     sites[result[0]] = result[1]
-            save(output, sites)
+            if app_store.enabled():
+                revision = app_store.save_state("sites", sites, revision)
+            else:
+                save(output, sites)
             logging.info("Verified %d, with links %d",len(sites),sum(bool(s) for s in sites.values()))
             time.sleep(0.5)
 

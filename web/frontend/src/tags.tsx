@@ -88,7 +88,7 @@ export function TagProvider({ children }: { children: ReactNode }) {
     } catch (err) {
       if (body)
         throw err instanceof TypeError ? Error("本机服务不可用，请重试。") : err
-      if (id === seq.current) setError("无法读取本机标签，请刷新重试。")
+      if (id === seq.current) setError("无法读取项目标签，请刷新重试。")
     } finally {
       if (body) writing.current = false
     }

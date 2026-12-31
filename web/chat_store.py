@@ -1,4 +1,4 @@
-"""Local chat snapshots with optimistic concurrency. One SQLite connection per request."""
+"""Versioned chat snapshots and branch history for the Codex bridge."""
 from contextlib import closing
 import json
 import re
@@ -6,6 +6,7 @@ import sqlite3
 import time
 
 from agent_api import valid_trace
+import app_store
 
 
 _UUID = re.compile(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}")
@@ -29,6 +30,58 @@ def _uuid(value):
 
 def _number(value):
     return type(value) is int and 0 <= value < 2**53
+
+
+class BranchHistory(list):
+    """The bridge can identify the saved path without exposing IDs to the model."""
+
+    def __init__(self, messages, *, chat_id, branch_id, turn_id, ids, parent_id):
+        super().__init__(messages)
+        self.chat_id = chat_id
+        self.branch_id = branch_id
+        self.turn_id = turn_id
+        self.ids = tuple(ids)
+        self.parent_id = parent_id
+
+
+def _branch_history(chat, ids, *, branch=None, turn_id=None):
+    """Rebuild all successful pairs in branch order, skipping interrupted turns."""
+    messages, completed = [], []
+    for key in ids:
+        turn = chat["turns"][key]
+        answer = turn["answer"]
+        if turn.get("error") or not answer.strip():
+            continue
+        question = turn["question"]
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", turn["day"]):
+            question = f'[{turn["day"]} {turn["period"]}] {question}'
+        completed.append(key)
+        messages.append({"role": "user", "content": question})
+        messages.append({"role": "assistant", "content": answer})
+    if branch is None:
+        return messages
+    return BranchHistory(messages, chat_id=chat["id"], branch_id=branch["id"],
+                         turn_id=turn_id, ids=completed, parent_id=branch["from"])
+
+
+def saved_history(server, ref, turn_id, question, *, diy_id=None):
+    """Read the exact snapshot saved by the sender, never a different tab's active path."""
+    if (not isinstance(ref, dict) or not _uuid(ref.get("id")) or not _uuid(ref.get("branch"))
+            or not _number(ref.get("revision"))):
+        return 400, {"error": "对话或分支编号无效。"}
+    lookup = {"id": ref["id"]}
+    if diy_id is not None:
+        lookup["diyId"] = diy_id
+    status, document = handle_chat(server, "read", lookup)
+    if status != 200:
+        return status, document
+    chat = json.loads(document)
+    branch = next((b for b in chat["branches"] if b["id"] == ref["branch"]), None)
+    if (chat["revision"] != ref["revision"] or chat["active"] != ref["branch"]
+            or not branch or branch["ids"][-1:] != [turn_id]
+            or chat["turns"][turn_id]["question"] != question):
+        return 409, {"error": "对话或分支已更新，请刷新后重试。"}
+    return 200, _branch_history(chat, branch["ids"][:-1], branch=branch, turn_id=turn_id)
 
 
 def _strings(obj, *keys):
@@ -145,8 +198,10 @@ def _valid_chat(chat):
 def _save(db, chat):
     # Reserve the writer before comparing revisions, including first creation.
     db.execute("BEGIN IMMEDIATE")
-    current = db.execute("SELECT revision FROM chats WHERE id = ?", (chat["id"],)).fetchone()
-    if chat["revision"] != (current[0] if current else 0):
+    current = db.execute("""SELECT revision, json_extract(CAST(document AS TEXT),'$.diyId')
+                            FROM chats WHERE id = ?""", (chat["id"],)).fetchone()
+    if (chat["revision"] != (current[0] if current else 0)
+            or current and current[1] != chat.get("diyId")):
         return 409, {"error": "此对话已在其他页面更新，请重新加载后再试。"}
     latest = db.execute("SELECT COALESCE(MAX(updated_at), 0) FROM chats").fetchone()[0]
     result = {"revision": chat["revision"] + 1, "updatedAt": max(time.time_ns() // 1_000_000, latest + 1)}
@@ -163,10 +218,14 @@ def _save(db, chat):
 
 def handle_chat(server, action, body):
     try:
+        if "diyId" in body and not _uuid(body["diyId"]):
+            return 400, {"error": "项目编号无效。"}
         if action == "save" and not _valid_chat(body):
             return 400, {"error": "对话或分支数据无效。"}
         if action == "read" and not _uuid(body.get("id")):
             return 400, {"error": "对话编号无效。"}
+        if app_store.enabled():
+            return app_store.chat(action, body)
         path = server.data.parent / "chat" / "conversations.sqlite3"
         if path.is_symlink() or any(path.resolve().is_relative_to(p) for p in (server.dist, server.data)):
             return 503, {"error": "本机对话存储位置无效。"}
@@ -176,10 +235,13 @@ def handle_chat(server, action, body):
             if action == "save":
                 return _save(db, body)
             if action == "read":
-                row = db.execute("SELECT document FROM chats WHERE id = ?", (body["id"],)).fetchone()
+                row = db.execute("""SELECT document FROM chats WHERE id = ?
+                    AND json_extract(CAST(document AS TEXT),'$.diyId') IS ?""",
+                    (body["id"],body.get("diyId"))).fetchone()
                 return (200, row[0]) if row else (404, {"error": "未找到该对话。"})
             rows = db.execute("""SELECT id, title, updated_at, revision, branch_count, archived
-                                 FROM chats ORDER BY updated_at DESC""")
+                                 FROM chats WHERE json_extract(CAST(document AS TEXT),'$.diyId') IS ?
+                                 ORDER BY updated_at DESC""",(body.get("diyId"),))
             return 200, {"chats": [
                 {"id": ident, "title": title, "updatedAt": updated, "revision": revision,
                  "branchCount": count, "archived": bool(archived)}
@@ -187,5 +249,7 @@ def handle_chat(server, action, body):
             ]}
     except (ValueError, RecursionError):
         return 400, {"error": "对话数据格式无效。"}
+    except app_store.StorageError as exc:
+        return 503, {"error": str(exc)}
     except (sqlite3.Error, OSError, RuntimeError):
         return 503, {"error": "本机对话存储暂不可用，请稍后重试。"}

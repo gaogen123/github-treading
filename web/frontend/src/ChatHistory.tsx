@@ -131,7 +131,26 @@ function ChatActions({ chat }: { chat: ChatSummary }) {
   )
 }
 
-export function ChatHistory() {
+export function ProjectHistory() {
+  const [open, setOpen] = useState(false)
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger
+        aria-label="本项目的历史对话"
+        title="本项目的历史对话"
+        render={<Button size="sm" variant="outline" />}
+      >
+        <Icon icon={Archive02Icon} /> 历史
+      </PopoverTrigger>
+      <PopoverContent align="start" className="project-chat-history">
+        <PopoverTitle className="sr-only">本项目的历史对话</PopoverTitle>
+        <ChatHistory onNavigate={() => setOpen(false)} />
+      </PopoverContent>
+    </Popover>
+  )
+}
+
+export function ChatHistory({ onNavigate }: { onNavigate?: () => void }) {
   const { chats, current, busy, ready, select, fresh, refresh } = useChats()
   const { isMobile, setOpenMobile } = useSidebar()
   const [archiveView, setArchived] = useState<boolean>()
@@ -154,7 +173,8 @@ export function ChatHistory() {
       setArchived(false)
       fresh()
     }
-    if (isMobile) setOpenMobile(false)
+    if (onNavigate) onNavigate()
+    else if (isMobile) setOpenMobile(false)
   }
 
   return (

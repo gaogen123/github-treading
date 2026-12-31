@@ -5,6 +5,7 @@ import remarkGfm from "remark-gfm"
 import { HugeiconsIcon as Icon } from "@hugeicons/react"
 import {
   AiChat02Icon,
+  Database02Icon,
   ArrowUp02Icon,
   StopIcon,
   Copy01Icon,
@@ -14,7 +15,6 @@ import {
   RankingIcon,
   Layers01Icon,
   SparklesIcon,
-  Calendar03Icon,
   Tag01Icon,
   Search01Icon,
 } from "@hugeicons/core-free-icons"
@@ -28,14 +28,13 @@ import {
 } from "@/components/ui/popover"
 import { Spinner } from "@/components/ui/spinner"
 import {
-  Select,
-  SelectTrigger,
-  SelectContent,
-  SelectItem,
-  SelectValue,
-  SelectGroup,
-  SelectLabel,
-} from "@/components/ui/select"
+  effortNames,
+  speedNames,
+  initialSettings,
+  ModelSettings,
+  useModelCatalog,
+  type ModelCatalog,
+} from "./ModelSettings"
 import {
   InputGroup,
   InputGroupTextarea,
@@ -57,20 +56,20 @@ import {
   MessageScrollerItem,
   MessageScrollerButton,
 } from "@/components/ui/message-scroller"
-import { names, type Period } from "./data"
+import { fmt, useApi } from "./data"
+import { usePersonal, updatePersonal } from "./personal"
 import {
-  getModels,
   publicLink,
   webSources,
   type Source,
-  type Catalog,
   type PageContext,
   type Settings,
   type Turn,
 } from "./agent-client"
-import { useChats } from "./chat-session"
+import { ChatContext, useChats, useChatSession } from "./chat-session"
 import { useTags } from "./tags"
 import { BranchBar } from "./BranchBar"
+import { AgentInsights } from "./AgentInsights"
 import { AgentTrace, Sources, StackTrace } from "./AgentActivity"
 import { ArchiveTools } from "./ArchiveTools"
 import {
@@ -99,8 +98,15 @@ const suggestions = [
   [
     Tag01Icon,
     "标签分布",
-    "近半年上榜项目的本机标签分布如何？按标签统计去重项目数，列出前 10 个和代表项目。",
+    "近半年上榜项目的标签分布如何？按标签统计去重项目数，列出前 10 个和代表项目。",
   ],
+] as const
+
+const projectQuestions = [
+  [Layers01Icon, "梳理功能", "根据当前项目需求、已选组件和实现，区分已实现、部分完成和尚未实现的功能。"],
+  [SparklesIcon, "完善功能", "从实际使用场景出发，挑一个最值得补齐的功能，说明交互、实现步骤和验收条件。"],
+  [Search01Icon, "匹配组件", "哪些开源组件可以改进这个项目？结合技术栈、许可证和接口给出接入建议。"],
+  [Tick02Icon, "检查问题", "检查当前实现可能出现的错误和边界情况，按影响排序并给出修复方案。"],
 ] as const
 
 const pageQuestions = [
@@ -123,7 +129,7 @@ const pageQuestions = [
   [
     Tag01Icon,
     "标签分布",
-    "当前页项目的本机标签分布如何？按标签统计去重项目数，列出对应项目和未标注数。",
+    "当前页项目的标签分布如何？按标签统计去重项目数，列出对应项目和未标注数。",
   ],
 ] as const
 
@@ -185,10 +191,10 @@ function TagQuestions({
         className="max-h-[min(24rem,var(--available-height))] w-80 max-w-[calc(100vw-24px)] gap-3"
         finalFocus={() => (picked.current ? focus() : true)}
       >
-        <PopoverTitle className="text-sm">选择本机标签，填入问题</PopoverTitle>
+        <PopoverTitle className="text-sm">选择项目标签，填入问题</PopoverTitle>
         <Input
           type="search"
-          aria-label="搜索本机标签"
+          aria-label="搜索项目标签"
           placeholder="搜索标签，如金融"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
@@ -223,7 +229,7 @@ function TagQuestions({
             <span className="text-xs text-muted-foreground" role="status">
               {loading
                 ? "正在读取标签…"
-                : error || (tags.length ? "没有匹配的标签" : "暂无本机标签")}
+                : error || (tags.length ? "没有匹配的标签" : "暂无项目标签")}
             </span>
           )}
         </div>
@@ -299,6 +305,9 @@ function Answer({
 }) {
   const sources = turn.sources ?? []
   const web = webSources(turn)
+  const evidence = new Set(
+    turn.evidence?.map((item) => publicLink(item.url)?.href)
+  )
   const text = turn.answer.replace(
     /(`{3}[\s\S]*?(?:`{3}|$)|~{3}[\s\S]*?(?:~{3}|$)|`[^`\n]*`)|\[(\d{1,2})\](?!\()/g,
     (raw, code, id) =>
@@ -320,6 +329,7 @@ function Answer({
               const url = href && publicLink(href)
               return url &&
                 (web.has(url.href) ||
+                  evidence.has(url.href) ||
                   /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/?$/i.test(
                     url.href
                   )) ? (
@@ -350,154 +360,173 @@ function Answer({
   )
 }
 
-const effortNames: Record<string, string> = {
-  none: "关闭",
-  minimal: "极低",
-  low: "低",
-  medium: "中",
-  high: "高",
-  xhigh: "极高",
-  max: "最大",
-  ultra: "超高",
-  persistent: "持续",
-}
-const speedNames = { standard: "标准", fast: "快速", ultrafast: "极速" }
-const preferenceKey = "gh-trending.model.v1"
-
-function initialSettings(catalog: Catalog): Settings {
-  let saved: Partial<Settings> = {}
-  try {
-    saved = JSON.parse(sessionStorage.getItem(preferenceKey) || "{}") || {}
-  } catch {
-    /* use defaults */
-  }
-  const model =
-    catalog.models.find((m) => m.id === saved.model) ??
-    catalog.models.find((m) => m.id === catalog.defaultModel) ??
-    catalog.models[0]
-  return {
-    model: model.id,
-    effort:
-      saved.effort && model.efforts.includes(saved.effort)
-        ? saved.effort
-        : model.defaultEffort,
-    speed:
-      saved.model === model.id &&
-      (saved.speed === "fast" || saved.speed === "ultrafast") &&
-      model[saved.speed]
-        ? saved.speed
-        : "standard",
-  }
-}
-
-function Setting({
-  title,
-  value,
-  items,
-  change,
-  disabled,
-}: {
+type ProjectContext = {
+  models: ModelCatalog
+  settings: Partial<Settings>
+  configure: (settings: Settings) => void
+  id: string
   title: string
-  value: string
-  items: { label: string; value: string }[]
-  change: (value: string) => void
-  disabled: boolean
-}) {
-  return (
-    <Select
-      items={items}
-      value={value}
-      disabled={disabled}
-      onValueChange={(v) => {
-        if (v) change(v)
-      }}
-    >
-      <SelectTrigger aria-label={title} title={title} size="sm">
-        {title !== "Codex 模型" && (
-          <span className="hidden text-muted-foreground sm:inline">
-            {title === "推理强度" ? "推理" : title}
-          </span>
-        )}
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent
-        align="start"
-        alignItemWithTrigger={false}
-        className="w-auto min-w-40"
-      >
-        <SelectGroup>
-          <SelectLabel>{title}</SelectLabel>
-          {items.map((item) => (
-            <SelectItem key={item.value} value={item.value}>
-              {item.label}
-            </SelectItem>
-          ))}
-        </SelectGroup>
-      </SelectContent>
-    </Select>
-  )
+  refresh: (id: string) => void
+  busy: boolean
 }
 
 type Props = {
+  diy?: ProjectContext
   pageContext?: PageContext
   dates: string[]
   draft: string
   edit: (text: string) => void
   repoCount?: number
   topRepo?: string
-  showRanking: (date: string, period: Period) => void
 }
 
-export default function TrendingAgent({
+type KnowledgeStatus = {
+  enabled: boolean
+  projects: number
+  documents: number
+  chunks: number
+  vectors: number
+  pending: number
+  failed: number
+  partial?: number
+  readmes?: number
+  websites?: number
+  metadata?: number
+  pluginProjects?: number
+  embedding: boolean
+}
+
+function KnowledgeSummary() {
+  const [version, refresh] = useState(0)
+  const state = useApi<KnowledgeStatus>("/api/knowledge/status", version)
+  const data = state?.data
+  if (!data?.enabled && !state?.error) return null
+  return (
+    <Popover>
+      <PopoverTrigger
+        render={
+          <Button variant="ghost" size="xs" className="text-muted-foreground" />
+        }
+      >
+        <Icon icon={Database02Icon} data-icon="inline-start" />
+        {data
+          ? "知识库 · " + fmt(data.projects) + " 个项目"
+          : "知识库状态暂不可用"}
+      </PopoverTrigger>
+      <PopoverContent align="center" className="w-64 gap-3 text-sm">
+        <div className="flex items-center justify-between">
+          <PopoverTitle>远程知识库</PopoverTitle>
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            aria-label="刷新知识库状态"
+            onClick={() => refresh((n) => n + 1)}
+          >
+            <Icon icon={RefreshIcon} />
+          </Button>
+        </div>
+        {data ? (
+          <dl className="space-y-1.5 text-xs">
+            {[
+              ["项目", fmt(data.projects)],
+              ["已获取仓库信息", fmt(data.metadata ?? 0)],
+              ["GitHub 插件补采", fmt(data.pluginProjects ?? 0) + " 个项目"],
+              ["文档", fmt(data.documents)],
+              ["README / 官网", fmt(data.readmes ?? 0) + " / " + fmt(data.websites ?? 0)],
+              [
+                "已生成向量 / 文档段落",
+                fmt(data.vectors) + " / " + fmt(data.chunks),
+              ],
+              ["等待首次采集", fmt(data.pending)],
+              ["部分资料待补查", fmt(data.partial ?? 0)],
+              ["采集失败，等待重试", fmt(data.failed)],
+              ["向量服务", data.embedding ? "可用" : "暂不可用"],
+            ].map(([name, value]) => (
+              <div key={name} className="flex justify-between gap-3">
+                <dt className="text-muted-foreground">{name}</dt>
+                <dd className="font-medium tabular-nums">{value}</dd>
+              </div>
+            ))}
+          </dl>
+        ) : (
+          <span role="status" className="text-xs">
+            暂时无法获取知识库状态，请重试。
+          </span>
+        )}
+      </PopoverContent>
+    </Popover>
+  )
+}
+
+function ProjectAgent({ diy, dates }: { diy: ProjectContext; dates?: string[] }) {
+  const [draft, edit] = useState("")
+  const profile = usePersonal()
+  const session = useChatSession(profile.ready && !!diy.id, edit, diy.id)
+  const { id, refresh } = diy
+  const active = !!session.active
+  const changed = session.active?.tools?.some(
+    (tool) => tool.name === "apply_project_change" && tool.status === "success"
+  )
+  const wasActive = useRef(false)
+  useEffect(() => {
+    // Only read the project after a live tool call or turn, never replay a saved change.
+    if (changed || (wasActive.current && !active)) refresh(id)
+    wasActive.current = active
+  }, [active, changed, id, refresh])
+  return (
+    <ChatContext.Provider value={session}>
+      <div className="agent-page ask-panel project-agent">
+        <AgentBody diy={diy} draft={draft} edit={edit} dates={dates ?? []} />
+      </div>
+    </ChatContext.Provider>
+  )
+}
+
+type AgentProps =
+  | (Props & { diy?: never })
+  | { diy: ProjectContext; dates?: string[] }
+
+export default function TrendingAgent(props: AgentProps) {
+  if (props.diy) return <ProjectAgent key={props.diy.id} diy={props.diy} dates={props.dates} />
+  return <AgentBody {...props} />
+}
+
+function AgentBody({
+  diy,
   pageContext,
   dates,
   draft,
   edit,
   repoCount,
   topRepo,
-  showRanking,
 }: Props) {
   const chat = useChats()
+  const profile = usePersonal()
   const { past, active, busy, ready, stop } = chat
   const [source, view] = useState<Source>()
-  const [catalog, setCatalog] = useState<Catalog>()
-  const [settings, setSettings] = useState<Settings>()
-  const [loadError, setLoadError] = useState("")
-  const [version, reload] = useState(0)
-  useEffect(() => {
-    const controller = new AbortController()
-    getModels(controller.signal)
-      .then((result) => {
-        if (controller.signal.aborted) return
-        setSettings(initialSettings(result))
-        setCatalog(result)
-      })
-      .catch((err) => {
-        if (!controller.signal.aborted)
-          setLoadError(
-            err instanceof TypeError ? "无法连接 Codex" : err.message
-          )
-      })
-    return () => controller.abort()
-  }, [version])
-  const current = catalog?.models.find((m) => m.id === settings?.model)
+  const models = useModelCatalog(diy?.models)
+  const { catalog, loadError } = models
+  const [choice, setChoice] = useState<Settings>()
+  const settings =
+    catalog && profile.ready
+      ? initialSettings(catalog, diy?.settings ?? choice ?? profile.model ?? {})
+      : undefined
   function configure(next: Settings) {
-    setSettings(next)
-    try {
-      sessionStorage.setItem(preferenceKey, JSON.stringify(next))
-    } catch {
-      /* private session */
-    }
+    if (diy) return diy.configure(next)
+    setChoice(next)
+    void updatePersonal(() => ({ model: next })).then(() =>
+      setChoice((old) => (old === next ? undefined : old))
+    )
   }
   const field = useRef<HTMLTextAreaElement>(null)
-  const inPanel = !!pageContext
+  const inPanel = !!pageContext || !!diy
   useEffect(() => {
     if (ready && inPanel) field.current?.focus({ preventScroll: true })
   }, [ready, inPanel])
   const turns = active ? [...past.slice(0, -1), active] : past
   const empty = turns.length === 0
   function send(question: string, retry?: Turn) {
-    if (settings) chat.send(question, settings, !!retry, pageContext)
+    if (settings && !diy?.busy) chat.send(question, settings, !!retry, pageContext)
   }
   function restore(index: number) {
     chat.split(index + 1)
@@ -519,7 +548,9 @@ export default function TrendingAgent({
           maxLength={2000}
           aria-label="向 Trending Agent 提问"
           placeholder={
-            inPanel
+            diy
+              ? diy.busy ? "项目更新中，可先输入下一条需求…" : "直接描述改动，或继续提问…"
+              : inPanel
               ? "针对当前页面提问，或继续追问…"
               : empty
                 ? "例如，昨天周榜里哪些 Python 项目新增 Star 最多？"
@@ -540,77 +571,14 @@ export default function TrendingAgent({
         />
         <InputGroupAddon align="block-end">
           <div className="agent-settings" role="group" aria-label="Codex 设置">
-            {catalog && current && settings ? (
-              <>
-                <Setting
-                  title="Codex 模型"
-                  value={settings.model}
-                  disabled={!!active}
-                  items={catalog.models.map((m) => ({
-                    label: m.label,
-                    value: m.id,
-                  }))}
-                  change={(id) => {
-                    const m = catalog.models.find((m) => m.id === id)
-                    if (m && id !== current.id)
-                      configure({
-                        model: m.id,
-                        effort: m.efforts.includes(settings.effort)
-                          ? settings.effort
-                          : m.defaultEffort,
-                        speed: "standard",
-                      })
-                  }}
-                />
-                <Setting
-                  title="推理强度"
-                  value={settings.effort}
-                  disabled={!!active}
-                  items={current.efforts.map((value) => ({
-                    label: effortNames[value] ?? value,
-                    value,
-                  }))}
-                  change={(effort) => configure({ ...settings, effort })}
-                />
-                <Setting
-                  title="速度"
-                  value={settings.speed}
-                  disabled={!!active}
-                  items={Object.entries(speedNames)
-                    .filter(
-                      ([key]) =>
-                        key === "standard" ||
-                        (key === "fast" ? current.fast : current.ultrafast)
-                    )
-                    .map(([value, label]) => ({ value, label }))}
-                  change={(speed) =>
-                    configure({
-                      ...settings,
-                      speed: speed as Settings["speed"],
-                    })
-                  }
-                />
-              </>
-            ) : loadError ? (
-              <Button
-                size="xs"
-                type="button"
-                variant="outline"
-                onClick={() => {
-                  setLoadError("")
-                  reload((v) => v + 1)
-                }}
-              >
-                重试加载模型
-              </Button>
-            ) : (
-              <span role="status" className="flex items-center gap-2">
-                <Spinner />
-                正在读取 Codex 模型…
-              </span>
-            )}
+            <ModelSettings
+              models={models}
+              settings={settings}
+              configure={configure}
+              disabled={!!active || !!diy?.busy}
+            />
           </div>
-          {!empty && (
+          {!diy && !empty && (
             <TagQuestions
               compact
               draft={draft}
@@ -639,7 +607,7 @@ export default function TrendingAgent({
               type="submit"
               variant="default"
               size="icon-sm"
-              disabled={!draft.trim() || !settings || !ready || busy}
+              disabled={!draft.trim() || !settings || !ready || busy || diy?.busy}
             >
               <Icon icon={ArrowUp02Icon} strokeWidth={2.3} />
             </InputGroupButton>
@@ -660,7 +628,7 @@ export default function TrendingAgent({
   )
   return (
     <section className="agent-body" aria-label="Trending Agent">
-      <BranchBar hasDraft={!!draft} focus={() => field.current?.focus()} />
+      <BranchBar project={!!diy} hasDraft={!!draft} focus={() => field.current?.focus()} />
       {!ready ? (
         <div className="agent-welcome">
           <div className="agent-center">
@@ -674,27 +642,35 @@ export default function TrendingAgent({
               <Icon icon={AiChat02Icon} size={32} strokeWidth={1.75} />
             </div>
             <h1>
-              {inPanel ? "想了解这页的哪些项目？" : "想了解哪些开源趋势？"}
+              {diy ? "想怎样完善这个项目？" : inPanel ? "想了解这页的哪些项目？" : "想了解哪些开源趋势？"}
             </h1>
-            {pageContext ? (
+            {diy ? (
+              <p>可以咨询「{diy.title}」的实现方式，也可以直接说“帮我添加搜索功能”。明确要求修改时，Agent 会直接更新当前项目。</p>
+            ) : pageContext ? (
               <p>
                 {pageContext.repos.length
-                  ? "回答会参考本页的项目顺序、筛选条件和本机归档。"
+                  ? "回答会参考本页的项目顺序、筛选条件和榜单归档。"
                   : "本页暂无项目。你仍可以提问其他榜单或日期。"}
               </p>
             ) : (
               <p>
-                基于本机 {dates.length} 天 GitHub Trending 归档
+                基于 {dates.length} 天 GitHub Trending 归档
                 {repoCount ? "，覆盖 " + repoCount + " 个项目" : ""}
               </p>
             )}
             {composer}
+            {!diy && profile.enabled && (
+              <div className="mt-2 flex flex-wrap items-center justify-center gap-1">
+                <KnowledgeSummary />
+                <AgentInsights />
+              </div>
+            )}
             <div className="agent-suggestions">
-              {(pageContext?.repos.length ? pageQuestions : suggestions).map(
+              {(diy ? projectQuestions : pageContext?.repos.length ? pageQuestions : suggestions).map(
                 ([icon, label, text]) => (
                   <Button
                     key={label}
-                    disabled={!settings || busy}
+                    disabled={!settings || busy || diy?.busy}
                     title={text}
                     size="sm"
                     variant="outline"
@@ -705,12 +681,12 @@ export default function TrendingAgent({
                   </Button>
                 )
               )}
-              <TagQuestions
+              {!diy && <TagQuestions
                 draft={draft}
                 edit={edit}
                 focus={() => field.current}
                 inPanel={!!pageContext?.repos.length}
-              />
+              />}
             </div>
             {topRepo && (
               <Button
@@ -757,7 +733,7 @@ export default function TrendingAgent({
                           <MessageHeader className="agent-byline">
                             <Icon icon={AiChat02Icon} size={19} />
                             Trending Agent
-                            {turn.pageContext ? (
+                            {turn.pageContext && (
                               <span className="text-xs text-muted-foreground">
                                 {
                                   {
@@ -769,28 +745,8 @@ export default function TrendingAgent({
                                   }[turn.pageContext.page]
                                 }
                                 {" · "}
-                                {turn.pageContext.date} ·{" "}
                                 {turn.pageContext.repos.length} 个项目
                               </span>
-                            ) : (
-                              !inPanel &&
-                              turn.day &&
-                              dates.includes(turn.day) && (
-                                <Button
-                                  variant="ghost"
-                                  size="xs"
-                                  title="查看相关归档"
-                                  onClick={() =>
-                                    showRanking(turn.day, turn.period)
-                                  }
-                                >
-                                  <Icon
-                                    icon={Calendar03Icon}
-                                    data-icon="inline-start"
-                                  />
-                                  {turn.day} · {names[turn.period]}
-                                </Button>
-                              )
                             )}
                           </MessageHeader>
                           <AgentTrace
@@ -810,13 +766,14 @@ export default function TrendingAgent({
                                 <Installation install={turn.install} />
                               )}
                               {active?.id === turn.id &&
-                                (!turn.steps || turn.answer) && (
+                                ((!turn.steps && !turn.tools?.length) ||
+                                  turn.answer) && (
                                   <div className="agent-pending" role="status">
                                     <Spinner aria-label="生成中" />
                                     {turn.answer
                                       ? "正在生成"
                                       : turn.steps?.[turn.step ?? 0] ||
-                                        "正在读取本机归档…"}
+                                        "正在准备查询…"}
                                   </div>
                                 )}
                               {turn.error && (
@@ -829,9 +786,7 @@ export default function TrendingAgent({
                           {turn.error && turn.trace && (
                             <StackTrace trace={turn.trace} />
                           )}
-                          {active?.id !== turn.id && (
-                            <Sources turn={turn} view={view} />
-                          )}
+                          <Sources turn={turn} view={view} />
                           <ArchiveTools
                             turn={turn}
                             active={active?.id === turn.id}
@@ -849,9 +804,9 @@ export default function TrendingAgent({
                                   · {speedNames[turn.settings.speed]}
                                 </span>
                               )}
-                              {turn.usage && <UsageMeter usage={turn.usage} />}
+                              {turn.usage && <UsageMeter usage={turn.usage} native={turn.native} />}
                               {turn.answer && <CopyAnswer text={turn.answer} />}
-                              {index === turns.length - 1 && (
+                              {!diy && index === turns.length - 1 && (
                                 <Button
                                   variant="ghost"
                                   size="xs"
@@ -887,9 +842,15 @@ export default function TrendingAgent({
         </>
       )}
       <p className="agent-note">
-        对话保存在本机。问题、最近对话{inPanel && "、本页筛选条件"}
-        及相关资料会发给
-        Codex，按需包含本机标签。联网时，公开搜索词或仓库名会发给对应网站。
+        {!diy && profile.enabled && !empty && <AgentInsights />}
+        {profile.ready &&
+          (profile.enabled ? "对话保存在远程数据库。" : "对话保存在本机。")}
+        {diy ? (
+          <>问题、当前分支对话和项目资料会发给 Codex。</>
+        ) : (
+          <>问题、当前分支对话{inPanel && "、本页筛选条件"}及相关资料会发给 Codex，按需包含项目标签。</>
+        )}
+        联网时，公开搜索词或仓库名会发给对应网站。
       </p>
       {source && (
         <SourceSheet

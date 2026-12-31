@@ -6,7 +6,8 @@ import json
 from pathlib import Path
 import re
 
-from archive_check import MAX_DAYS, MAX_SOURCES
+from archive_check import MAX_SOURCES
+import app_store
 from agent_tags import add_tag_context, read_tags, tag_request
 
 LABEL = {"daily": "日榜", "weekly": "周榜", "monthly": "月榜"}
@@ -16,6 +17,19 @@ PERIOD = {"daily": r"日榜|日报|单日|日新增|日排行|每日|daily",
 REPO = re.compile(r"[\w-]{1,100}/[\w.-]{1,150}", re.ASCII)
 DATE = re.compile(r"(?<![0-9])(?:(\d{4})[-/.年])?(\d{1,2})[-/.月](\d{1,2})(?:[日号]|(?![0-9个天]))")
 SCOPE = re.compile(r"^\s*\[(\d{4}-\d{2}-\d{2}) (daily|weekly|monthly)\]")
+TIME_REFERENCE = re.compile(
+    r"今天|今日|昨天|昨日|前天|当天|当日|同一天|同日|前一天|上一天|前一日|上一日|后一天|下一天|环比|"
+    r"本周|这周|本月|这个月|本星期|这星期|最新(?!的?(?:版本|发布|功能|进展|消息|动态))|today|yesterday", re.I)
+
+
+def has_date(query):
+    return bool(DATE.search(query) or TIME_REFERENCE.search(query))
+
+
+def model_history(prior):
+    # Prefixes are internal anchors for relative follow-ups such as “前一天”.
+    return [dict(t, content=SCOPE.sub("", t["content"]).lstrip()) if t["role"]=="user" else t
+            for t in prior]
 PREVIOUS = re.compile(r"前一天|上一天|前一日|上一日")
 COMPARE = re.compile(r"对比|相比|比较|差异|环比|比(?:昨|前一|上一)|(?:和|与|跟)(?:昨|前一|上一)")
 CROSS = re.compile(r"跨榜|多榜|多个榜|双榜|三榜|三个榜|各榜|同时上榜|日[、/和与，, ]*周[、/和与，, ]*月")
@@ -72,7 +86,7 @@ def _periods(query):
 
 
 def resolve_scope(data: Path, question: str, prior: list[dict], page=None) -> tuple[str, str]:
-    """Resolve the main snapshot for the answer and UI. Never substitute a nearby archive."""
+    """Keep an anchor for relative dates and legacy conversations, not a query filter."""
     today = _today()
     latest = next((d for d, _ in _snapshots(data)), today)
     query = question.lower().strip()
@@ -104,9 +118,16 @@ def resolve_scope(data: Path, question: str, prior: list[dict], page=None) -> tu
 
 
 def _snapshots(data):
-    # Match the visible history window. Only enumerated ISO filenames are opened.
+    # Agent queries cover the full archive, independently of the chart window.
+    if app_store.enabled():
+        for day, snap in sorted(app_store.all_snapshots().items(), reverse=True):
+            if snap["date"] == day and all(
+                    snap["lists"][p] and all(REPO.fullmatch(r["repo"]) for r in snap["lists"][p])
+                    for p in LABEL):
+                yield date.fromisoformat(day), snap
+        return
     files = sorted(data.glob("????-??-??.json"), reverse=True)
-    for path in files[:MAX_DAYS]:
+    for path in files:
         try:
             day = date.fromisoformat(path.stem)
             if day.isoformat() != path.stem or path.is_symlink() or not path.is_file():
@@ -310,23 +331,20 @@ def build_context(data: Path, day: str, period: str, question: str, prior: list[
     catalog, saved = read_tags(data)
     selected_tags, tag_query = tag_request(query, catalog, prior)
     tag_periods = _periods(query) or list(LABEL)
-    fixed_dates = DATE.search(_date_query(query)) or re.search("今日|今天|昨日|昨天|前天|最新|当天|上一天|同日", query)
-    if tag_query and not span and not fixed_dates:
-        if ((page and page["page"] in ("hot", "cross") and "上榜天数" not in query)
-                or (_periods(query) and not page)):
-            start = end
-        else:
-            start = earliest
-    if page and page["page"] == "history" and not span and targets == [date.fromisoformat(page["date"])]:
-        start = _page_start(page)
-    periods = _periods(query) or [period]
+    fixed_dates = has_date(_date_query(query))
+    unrestricted = not fixed_dates and not span and not invalid
+    if unrestricted:
+        start, end = earliest, latest
+        targets = []
+    periods = _periods(query) or (list(LABEL) if unrestricted else [period])
     cross = bool(CROSS.search(query))
     if cross:
         periods = list(LABEL)
-    trend = span or bool(re.search(r"历史|趋势|天数|连续|频繁|持久|经常|出现次数|上榜次数|表现|稳定|长期|期间", query))
+    trend = unrestricted or span or bool(re.search(r"历史|趋势|天数|连续|频繁|持久|经常|出现次数|上榜次数|表现|稳定|长期|期间", query))
     days = sorted(d for d in snaps if start <= d <= end)
     lines = [
-        f"本机公开 GitHub Trending 归档，非实时。北京时间今天 {today}，主查询日期 {selected} {LABEL[period]}。",
+        "GitHub Trending 历史归档。查询全部可用日期。" if unrestricted else
+        f"GitHub Trending 历史归档。北京时间今天 {today}，按用户指定时间查询。",
         f"可用快照 {earliest} 至 {latest}，共 {len(snaps)} 天。日/周/月为采集当时 GitHub 三个独立榜单。",
         "新增=该榜 stars_period，累计=该行 stars_total。不要相减推算新增，不能叠加滚动周期。"
         "同日不同榜的累计也可能不同。排名按原榜顺序，与新增排序不同。null 为缺失，不能当 0。",

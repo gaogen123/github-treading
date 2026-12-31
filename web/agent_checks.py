@@ -11,6 +11,7 @@ import time
 
 from archive_check import MAX_DAYS, MAX_SOURCES, schedule
 from codex_bridge import _job
+import app_store
 
 
 SCRIPT = Path(__file__).resolve().with_name("archive_check.py")
@@ -37,6 +38,12 @@ def _stream(handler, sources):
         handler.wfile.write(json.dumps(event, ensure_ascii=False).encode("utf-8") + b"\n")
         handler.wfile.flush()
 
+    request = {"data": str(handler.server.data), "sources": sources}
+    if app_store.enabled():
+        # The isolated checker never receives DB credentials or opens a connection.
+        rows = app_store.snapshot_rows()
+        request["archives"] = {day: rows[day][2] for day in schedule(sources) if day in rows}
+    payload = json.dumps(request, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     handler.close_connection = True
     handler.send_response(200)
     handler.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
@@ -46,8 +53,6 @@ def _stream(handler, sources):
     handler.end_headers()
     handler.connection.settimeout(2)
     # Only the trusted local executable and bundled script appear in argv.
-    payload = json.dumps({"data": str(handler.server.data), "sources": sources},
-                         ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     try:
         with subprocess.Popen(
             [sys.executable, *FLAGS, str(SCRIPT)], cwd=SCRIPT.parent,

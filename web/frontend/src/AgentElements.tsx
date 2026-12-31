@@ -35,7 +35,7 @@ import {
 import type { Source, Turn, Usage } from "./agent-client"
 import { names, fmt, useApi, type Snap } from "./data"
 
-export function UsageMeter({ usage }: { usage: Usage }) {
+export function UsageMeter({ usage, native }: { usage: Usage; native?: Turn["native"] }) {
   const percent = usage.limit ? (100 * usage.used) / usage.limit : null
   return (
     <Popover>
@@ -47,6 +47,12 @@ export function UsageMeter({ usage }: { usage: Usage }) {
       </PopoverTrigger>
       <PopoverContent side="top" align="center">
         <PopoverTitle>本轮上下文</PopoverTitle>
+        {native && (
+          <p className="text-xs text-muted-foreground">
+            Codex · {native.mode === "continue" ? "原生续聊" : native.mode === "restore" ? "已从分支历史恢复" : "新建线程"}
+            {native.compacted && " · 已压缩上下文"}
+          </p>
+        )}
         <div>
           {fmt(usage.used)}
           {usage.limit ? " / " + fmt(usage.limit) : ""} tokens
@@ -65,7 +71,7 @@ export function UsageMeter({ usage }: { usage: Usage }) {
           <dd>{fmt(usage.reasoning)}</dd>
         </dl>
         <p className="text-xs text-muted-foreground">
-          来自 Codex 本轮最后一次模型请求，包含随问题发送的归档和对话。
+          来自 Codex 本轮最后一次模型请求，包含本轮使用的对话上下文和资料。
         </p>
       </PopoverContent>
     </Popover>
@@ -154,7 +160,7 @@ export function Citation({
       <HoverCardContent className="grid gap-1">
         <strong>{caption(source)}</strong>
         <span className="text-muted-foreground">
-          查看本机原始排名、新增和累计 Star
+          查看归档中的原始排名、新增和累计 Star
         </span>
       </HoverCardContent>
     </HoverCard>

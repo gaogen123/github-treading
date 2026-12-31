@@ -512,7 +512,7 @@ footer,
   border-radius: 999px;
 }
 /* Allow for the expanded sidebar when the dock has little room. */
-@media (max-width: 666px), (768px <= width <= 940px) {
+@media (max-width: 740px), (768px <= width <= 970px) {
   .ask-ai {
     right: calc(14px + env(safe-area-inset-right));
     bottom: calc(84px + env(safe-area-inset-bottom));
@@ -563,11 +563,12 @@ footer,
 html {
   scroll-padding-bottom: 94px;
 }
-@media (max-width: 425px) {
+@media (max-width: 536px) {
   .quick-dock [data-slot="dock-icon"] {
-    max-width: calc((100vw - 46px) / 8);
+    flex-shrink: 1;
   }
   .quick-dock {
+    max-width: calc(100vw - 16px);
     gap: 1px;
     padding-inline: 6px;
   }

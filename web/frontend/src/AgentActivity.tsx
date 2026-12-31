@@ -23,9 +23,15 @@ import {
   TraceTitle,
   TraceDescription,
 } from "@/components/ui/trace"
-import { webSources, type Turn, type Source } from "./agent-client"
+import {
+  webSources,
+  publicLink,
+  toolTitle,
+  type Turn,
+  type Source,
+} from "./agent-client"
 import { caption } from "./AgentElements"
-import { names, fmt } from "./data"
+import { fmt } from "./data"
 
 type State = "running" | "error" | "done" | "stopped"
 type Step = { title: string; detail?: string; state: State }
@@ -88,6 +94,71 @@ function Task({ title, steps }: { title: string; steps: Step[] }) {
   )
 }
 
+function RetrievalTrace({ turn, active }: { turn: Turn; active: boolean }) {
+  const tools = turn.tools ?? []
+  const running = tools.find((tool) => tool.status === "running")
+  const state: State = active
+    ? "running"
+    : turn.error === "已停止生成"
+      ? "stopped"
+      : turn.error
+        ? "error"
+        : "done"
+  const progress = active
+    ? running
+      ? toolTitle(running.name)
+      : turn.answer
+        ? "接收回答"
+        : "处理中"
+    : labels[state]
+  return (
+    <TraceCollapsible data-element="chain-of-thought" defaultOpen={false}>
+      <TraceCollapsibleTrigger>
+        <TraceLine status={status(state)}>
+          <StateIcon state={state} />
+          <TraceTitle>分析过程</TraceTitle>
+          <TraceDescription aria-live="polite">
+            {progress}
+            {tools.length > 0 && " · " + tools.length + " 次调用"}
+            {turn.elapsedMs != null &&
+              " · " + (turn.elapsedMs / 1000).toFixed(1) + " 秒"}
+          </TraceDescription>
+        </TraceLine>
+      </TraceCollapsibleTrigger>
+      <TraceCollapsibleContent>
+        <Trace>
+          {tools.map((tool) => {
+            const s: State =
+              tool.status === "success"
+                ? "done"
+                : !active && tool.status === "running"
+                  ? "stopped"
+                  : tool.status
+            return (
+              <TraceLine key={tool.id} status={status(s)}>
+                <StateIcon state={s} />
+                <TraceTitle>{toolTitle(tool.name)}</TraceTitle>
+                <TraceDescription>{labels[s]}</TraceDescription>
+              </TraceLine>
+            )
+          })}
+          {(!running || !active) && (
+            <TraceLine status={status(state)}>
+              <StateIcon state={state} />
+              <TraceTitle>{turn.answer ? "生成回答" : progress}</TraceTitle>
+              {!!turn.answer && (
+                <TraceDescription>
+                  {fmt(Array.from(turn.answer).length)} 字符
+                </TraceDescription>
+              )}
+            </TraceLine>
+          )}
+        </Trace>
+      </TraceCollapsibleContent>
+    </TraceCollapsible>
+  )
+}
+
 function ChainOfThought({ turn, active }: { turn: Turn; active: boolean }) {
   const steps = turn.steps
   if (!steps?.length) return null
@@ -110,7 +181,6 @@ function ChainOfThought({ turn, active }: { turn: Turn; active: boolean }) {
     archive.push({
       title: steps[0],
       state: index > 0 ? "done" : state,
-      detail: index > 0 ? turn.day + " · " + names[turn.period] : undefined,
     })
   if (index >= 1 && last > 1)
     archive.push({
@@ -254,10 +324,14 @@ function Reasoning({
 }
 
 export function AgentTrace({ turn, active }: { turn: Turn; active: boolean }) {
-  if (!turn.steps?.length && !turn.summary) return null
+  if (!turn.steps?.length && !turn.summary && !turn.tools?.length) return null
   return (
     <Trace className="agent-trace">
-      <ChainOfThought turn={turn} active={active} />
+      {turn.dynamic || turn.tools?.length ? (
+        <RetrievalTrace turn={turn} active={active} />
+      ) : (
+        <ChainOfThought turn={turn} active={active} />
+      )}
       {turn.summary && (
         <Reasoning summary={turn.summary} running={active && !turn.answer} />
       )}
@@ -278,10 +352,14 @@ export function Sources({
     if (!unique.has(key)) unique.set(key, s)
   }
   const web = webSources(turn)
+  const evidence = turn.evidence ?? []
   // Older installation answers predate web events.
   const repo =
-    !turn.visits?.length && turn.install?.command && turn.install.repo
-  const total = unique.size + Number(!!repo) + web.size
+    !turn.visits?.length &&
+    !evidence.length &&
+    turn.install?.command &&
+    turn.install.repo
+  const total = unique.size + Number(!!repo) + web.size + evidence.length
   if (!total) return null
   return (
     <Trace className="agent-trace agent-sources" data-element="sources">
@@ -293,14 +371,62 @@ export function Sources({
             </TraceIcon>
             <TraceTitle>参考来源</TraceTitle>
             <TraceDescription>
-              {web.size
-                ? `网页 ${web.size} 项 · 归档 ${unique.size} 份`
-                : `${total} 项`}
+              {[
+                unique.size > 0 && "归档 " + unique.size + " 份",
+                evidence.length > 0 && "知识库 " + evidence.length + " 项",
+                web.size > 0 && "本次联网 " + web.size + " 项",
+                repo && "README",
+              ]
+                .filter(Boolean)
+                .join(" · ")}
             </TraceDescription>
           </TraceLine>
         </TraceCollapsibleTrigger>
         <TraceCollapsibleContent>
           <Trace>
+            {evidence.length > 0 && (
+              <Trace className="agent-web-sources" aria-label="知识库证据">
+                {evidence.map((item) => {
+                  const url = publicLink(item.url)
+                  const title = [item.repo, item.label]
+                    .filter(Boolean)
+                    .join(" · ")
+                  return (
+                    <div key={item.id} className="min-w-0 py-0.5">
+                      <TraceLine>
+                        <TraceIcon>
+                          <Icon icon={Database02Icon} />
+                        </TraceIcon>
+                        <TraceTitle>
+                          {url ? (
+                            <a
+                              href={url.href}
+                              rel="noopener noreferrer"
+                              target="_blank"
+                              title={url.href}
+                            >
+                              {title || url.hostname} ↗
+                            </a>
+                          ) : (
+                            title
+                          )}
+                        </TraceTitle>
+                        <TraceDescription>
+                          知识库
+                          {item.updatedAt &&
+                            " · " + String(item.updatedAt).slice(0, 10)}
+                        </TraceDescription>
+                      </TraceLine>
+                      {item.excerpt && (
+                        <p className="ml-5 line-clamp-3 text-xs wrap-anywhere text-muted-foreground">
+                          {item.excerpt}
+                        </p>
+                      )}
+                    </div>
+                  )
+                })}
+              </Trace>
+            )}
             {web.size > 0 && (
               <Trace className="agent-web-sources" aria-label="网页来源">
                 {Array.from(web, ([href, visit]) => (

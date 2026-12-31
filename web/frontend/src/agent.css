@@ -8,6 +8,71 @@
 .agent-page .dock-anchor {
   flex-shrink: 0;
 }
+.agent-page.project-agent {
+  --chat-gutter: clamp(12px, 3.4cqw, 20px);
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  flex-direction: column;
+  container-type: inline-size;
+}
+.project-agent .agent-bar {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+.project-agent .chat-heading {
+  flex: 1;
+}
+.project-agent .agent-center p {
+  overflow-wrap: anywhere;
+  line-height: 1.7;
+}
+.project-agent .agent-center h1 {
+  font-size: 21px;
+}
+.project-agent .agent-suggestions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  max-width: 350px;
+  margin-inline: auto;
+}
+.project-agent .agent-note {
+  font-size: 11px;
+}
+.project-chat-history[data-slot="popover-content"] {
+  padding: 0;
+  width: min(335px, calc(100vw - 30px));
+  max-height: min(540px, var(--available-height));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.project-chat-history .chat-history-tools {
+  background: var(--popover);
+}
+.project-chat-history .chat-history-tools > [data-slot="separator"] {
+  display: none;
+}
+@container (max-width: 490px) {
+  .project-agent .chat-heading {
+    display: none;
+  }
+  .project-agent .agent-bar .switch-branch {
+    max-width: 32cqw;
+    margin-left: auto;
+  }
+  .project-agent .agent-bar button,
+  .project-agent .agent-settings [data-slot="select-trigger"] {
+    padding-inline: 8px;
+    gap: 4px;
+    font-size: 12px;
+  }
+  .project-agent .agent-thread {
+    gap: 15px;
+  }
+}
 .agent-page .dock-anchor {
   position: static;
 }

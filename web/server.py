@@ -11,6 +11,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from archive_check import MAX_DAYS
+import app_store
 
 
 ROOT = Path(__file__).resolve().parent
@@ -34,11 +35,18 @@ def is_day(value):
 
 
 def archived_days(data):
+    if app_store.enabled():
+        return list(reversed(app_store.snapshot_rows()))
     return sorted((p.stem for p in data.glob("????-??-??.json")
                    if is_day(p.stem) and not p.is_symlink() and p.is_file()), reverse=True)
 
 
-def read_archive(data, day):
+def read_archive(data, day, remote=None):
+    if app_store.enabled():
+        row = (app_store.snapshot_rows() if remote is None else remote).get(day)
+        if row is None:
+            raise FileNotFoundError
+        return row[1].encode("utf-8"), row[2]
     path = data / f"{day}.json"
     if not is_day(day) or path.is_symlink() or not path.is_file():
         raise FileNotFoundError
@@ -55,8 +63,10 @@ def read_archive(data, day):
 
 def history_for(data, repo):
     result = []
-    for day in reversed(archived_days(data)):
-        _, snapshot = read_archive(data, day)
+    remote = app_store.snapshot_rows() if app_store.enabled() else None
+    days = remote if remote is not None else reversed(archived_days(data))
+    for day in days:
+        _, snapshot = read_archive(data, day, remote)
         point = dict.fromkeys(PERIODS)
         point.update(date=day, stars_total=None)
         for period in PERIODS:
@@ -82,10 +92,10 @@ def trend_signature(data):
     return sorted(entries)[-MAX_DAYS:]
 
 
-def trend_payload(data, dates):
+def trend_payload(data, dates, remote=None):
     repos = {}
     for index, day in enumerate(dates):
-        _, snapshot = read_archive(data, day)
+        _, snapshot = read_archive(data, day, remote)
         for period in PERIODS:
             for rank, row in enumerate(snapshot["lists"][period], 1):
                 key = row["repo"].casefold()
@@ -104,9 +114,11 @@ def trend_payload(data, dates):
 
 def cached_trends(server):
     with server.trend_lock:
-        signature = trend_signature(server.data)
+        remote = app_store.snapshot_rows() if app_store.enabled() else None
+        signature = ([(day, row[0], 0) for day, row in remote.items()][-MAX_DAYS:]
+                     if remote is not None else trend_signature(server.data))
         if server.trend_cache is None or server.trend_cache[0] != signature:
-            payload = trend_payload(server.data, [day for day, _, _ in signature])
+            payload = trend_payload(server.data, [day for day, _, _ in signature], remote)
             server.trend_cache = (signature, payload)
         return server.trend_cache[1]
 
@@ -121,21 +133,36 @@ class Handler(BaseHTTPRequestHandler):
         host = self.headers.get("Host", "").lower()
         return host if host in (f"127.0.0.1:{port}", f"localhost:{port}") else None
 
+    def reject_post(self, status, message):
+        # An unread request body can make Windows reset the connection before
+        # the browser receives the error. Discard only a small, bounded body.
+        self.close_connection = True
+        self.respond(status, {"error": message})
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+            if 0 < size <= 65536 and "Transfer-Encoding" not in self.headers:
+                self.connection.settimeout(.2)
+                self.rfile.read1(size)
+        except (OSError, ValueError):
+            pass
+
     def do_POST(self):
         chat_action = CHAT_ROUTES.get(self.path)
-        if not chat_action and self.path not in ("/api/agent/ask", "/api/agent/cancel", "/api/agent/models",
-                                                 "/api/agent/check", "/api/tags"):
+        feature = re.fullmatch(r"/api/(quality|wiki|insights|diy)/([a-z]+|expand-modules)",self.path)
+        if not feature and not chat_action and self.path not in ("/api/agent/ask", "/api/agent/cancel", "/api/agent/models",
+                                                 "/api/agent/check", "/api/tags", "/api/personal",
+                                                 "/api/knowledge/retry", "/api/knowledge/search"):
             return self.respond(501, {"error": "Unsupported endpoint"})
         host = self.local_host()
         if (not host or self.headers.get("Origin") != "http://" + host
                 or self.headers.get("X-Trending-Agent") != "1"
                 or self.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin"):
-            return self.respond(403, {"error": "仅允许从本机榜单页面发起提问。"})
+            return self.reject_post(403, "仅允许从本机榜单页面发起提问。")
         if self.headers.get_content_type() != "application/json" or "Transfer-Encoding" in self.headers:
-            return self.respond(415, {"error": "需要 JSON 请求。"})
+            return self.reject_post(415, "需要 JSON 请求。")
         try:
             size = int(self.headers.get("Content-Length", "0"))
-            limit = 16 * 1024 * 1024 if chat_action == "save" else 65536
+            limit = 16 * 1024 * 1024 if chat_action == "save" or self.path == "/api/personal" else 65536
             if not 0 < size <= limit:
                 error = "对话内容超过 16 MiB，请新建对话。" if chat_action == "save" else "请求大小超出限制。"
                 return self.respond(413, {"error": error})
@@ -146,6 +173,12 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, RecursionError, TimeoutError):
             return self.respond(400, {"error": "请求格式错误。"})
         try:
+            if feature:
+                return self.feature(feature,body,True)
+            if self.path.startswith("/api/knowledge/"):
+                return self.knowledge(self.path, body)
+            if self.path == "/api/personal":
+                return self.respond(*app_store.personal(body))
             if self.path == "/api/tags":
                 try:
                     items = {}
@@ -156,8 +189,10 @@ class Handler(BaseHTTPRequestHandler):
                     return self.respond(200, self.server.tags.handle(body, items))
                 except ValueError as exc:
                     return self.respond(400, {"error": str(exc)})
+                except app_store.Conflict as exc:
+                    return self.respond(409, {"error": str(exc)})
                 except (KeyError, OSError, RuntimeError):
-                    return self.respond(503, {"error": "本机标签存储暂不可用。"})
+                    return self.respond(503, {"error": "标签存储暂不可用。"})
             if self.path == "/api/agent/check":
                 from agent_checks import handle_check
                 return handle_check(self, body)
@@ -167,6 +202,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(status, result)
             from agent_api import handle
             handle(self, body)
+        except app_store.StorageError as exc:
+            self.respond(503, {"error": str(exc)})
         except (ConnectionError, TimeoutError):
             pass
 
@@ -185,10 +222,80 @@ class Handler(BaseHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(body)
 
+    def feature(self,match,args,post):
+        if not app_store.enabled():
+            return self.respond(503,{"error":"未配置远程数据服务。"})
+        try:
+            import knowledge_wiki,knowledge_eval,agent_insights,project_diy
+            if match[1] == "diy" and (self.headers.get("X-Trending-Agent") != "1"
+                    or self.headers.get("Sec-Fetch-Site","same-origin") != "same-origin"):
+                return self.respond(403,{"error":"仅允许从本机页面操作项目。"})
+            modules={"wiki":knowledge_wiki,"quality":knowledge_eval,"insights":agent_insights,"diy":project_diy}
+            result=modules[match[1]].handle(match[2],args,post)
+            if isinstance(result,bytes):
+                return self.respond(200,result,"application/zip")
+        except ValueError as exc:
+            return self.respond(400,{"error":str(exc)[:180]})
+        except (TypeError,KeyError):
+            return self.respond(400,{"error":"请检查操作参数。"})
+        except Exception:
+            return self.respond(503,{"error":"远程数据暂不可用，请稍后重试。"})
+        return self.respond(200,result)
+
+    def knowledge(self, path, args):
+        if not app_store.enabled():
+            return self.respond(503, {"error": "未配置远程知识库。"})
+        try:
+            import knowledge_admin as admin
+            import knowledge_search as search
+            import graph_recall
+            routes = {
+                "/api/knowledge/projects": (admin.projects, {"q","status","page"}),
+                "/api/knowledge/detail": (admin.detail, {"repo","kind","page"}),
+                "/api/knowledge/graph": (admin.graph, {"repo"}),
+                "/api/knowledge/paths": (graph_recall.paths, {"repo","hops","kind"}),
+                "/api/knowledge/search": (search.compare, {"query","repo"}),
+                "/api/knowledge/retry": (admin.retry, {"repo"}),
+                "/api/knowledge/evaluation": (lambda: {"cases": [
+                    {"query":q,"expected":repos} for q,repos in search.CASES]}, set()),
+            }
+            method, fields = routes[path]
+            if (not args.keys() <= fields or any(not isinstance(v,str) for v in args.values())
+                      or path.endswith(("/retry","/detail","/paths")) and "repo" not in args
+                    or path.endswith("/search") and "query" not in args):
+                return self.respond(400, {"error":"请检查知识库参数。"})
+            payload = method(**args)
+        except ValueError:
+            return self.respond(400, {"error":"查询条件无效，或当前范围未收录该项目。"})
+        except Exception:
+            return self.respond(503, {"error":"知识库操作暂不可用，请稍后重试。"})
+        return self.respond(200, payload)
+
     def api(self, path, query):
         data = self.server.data
+        feature=re.fullmatch(r"/api/(quality|wiki|insights|diy)/([a-z]+)",path)
+        if feature:
+            return self.feature(feature,{k:v[0] for k,v in query.items()},False)
         if path == "/api/health":
+            if app_store.enabled():
+                app_store.snapshot_rows()
+                return self.respond(200, {"app": "github-trending-local", "storage": "postgres"})
             return self.respond(200, {"app": "github-trending-local"})
+        if path == "/api/personal":
+            if self.headers.get("X-Trending-Agent") != "1" or self.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin":
+                return self.respond(403, {"error": "仅允许从本机页面读取个人资料。"})
+            return self.respond(*app_store.personal())
+        if path in ("/api/knowledge/projects","/api/knowledge/detail","/api/knowledge/graph",
+                    "/api/knowledge/evaluation","/api/knowledge/paths"):
+            return self.knowledge(path, {k:v[0] for k,v in query.items()})
+        if path == "/api/knowledge/status":
+            if not app_store.enabled():
+                return self.respond(200, {"enabled": False})
+            try:
+                from knowledge import status
+                return self.respond(200, status())
+            except Exception:
+                return self.respond(503, {"error": "远程知识库状态暂不可用。"})
         if path == "/api/dates":
             return self.respond(200, {"dates": archived_days(data)})
         if path == "/api/trends":
@@ -240,11 +347,15 @@ class Handler(BaseHTTPRequestHandler):
             path = unquote(url.path)
             if path == "/api" or path.startswith("/api/"):
                 return self.api(path, parse_qs(url.query, keep_blank_values=True))
+            if path == "/sites.json" and app_store.enabled():
+                return self.respond(200, app_store.state("sites", {})[0])
             self.asset(path)
         except FileNotFoundError:
             self.respond(404, {"error": "Not found"})
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             pass
+        except app_store.StorageError as exc:
+            self.respond(503, {"error": str(exc)})
         except (OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError):
             self.respond(503, {"error": "Unable to read local files"})
 
@@ -272,4 +383,7 @@ if __name__ == "__main__":
     parser.add_argument("--dist", type=Path, default=ROOT / "dist")
     opts = parser.parse_args()
     with create_server(opts.port, opts.data, opts.dist) as server:
+        if app_store.enabled():
+            from knowledge import start_worker
+            start_worker()
         server.serve_forever()

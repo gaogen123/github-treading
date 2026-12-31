@@ -32,6 +32,7 @@ import {
 } from "@/components/ui/trace"
 import {
   publicLink,
+  toolTitle,
   type WebVisit,
   type Turn,
   type CheckLog,
@@ -40,7 +41,6 @@ import {
 } from "./agent-client"
 import { useChats } from "./chat-session"
 import { caption } from "./AgentElements"
-import { names } from "./data"
 
 function Output({
   title,
@@ -117,9 +117,14 @@ function WebCall({ visit, active }: { visit: WebVisit; active: boolean }) {
 
 // Only display observable inputs and results. Never include a prompt or credentials.
 function Tool({ turn, active }: { turn: Turn; active: boolean }) {
-  const hasArchive = !!(turn.steps?.length || turn.sources || turn.summary)
+  const tools = turn.tools ?? []
+  const hasArchive =
+    !turn.dynamic &&
+    !tools.length &&
+    !!(turn.steps?.length || turn.sources || turn.summary)
   const visits = turn.visits ?? []
-  if (!hasArchive && !turn.install && !visits.length) return null
+  if (!hasArchive && !turn.install && !visits.length && !tools.length)
+    return null
   const calls = []
   const reading = hasArchive && !turn.sources && !turn.summary
   if (hasArchive) {
@@ -127,13 +132,13 @@ function Tool({ turn, active }: { turn: Turn; active: boolean }) {
       turn.sources?.map((s) => "[" + s.id + "] " + caption(s)) ?? []
     const result = [turn.summary, ...sources].filter(Boolean).join("\n")
     calls.push({
-      name: "查询本机归档",
-      input: turn.day ? turn.day + " · " + names[turn.period] : "未指定日期",
+      name: "查询榜单归档",
+      input: turn.question,
       output: reading ? undefined : result || "未找到匹配的记录",
     })
   }
   if (
-    turn.install ||
+    (!tools.length && turn.install) ||
     (turn.step === 2 && turn.steps?.[2] === "查询项目 README")
   ) {
     calls.push({
@@ -148,6 +153,7 @@ function Tool({ turn, active }: { turn: Turn; active: boolean }) {
     })
   }
   const waiting =
+    tools.some((tool) => tool.status === "running") ||
     calls.some((c) => !c.output) ||
     visits.some((v) => v.status === "running") ||
     (turn.step === 2 && turn.steps?.[2]?.includes("联网"))
@@ -179,11 +185,55 @@ function Tool({ turn, active }: { turn: Turn; active: boolean }) {
                 : stopped
                   ? "已停止"
                   : "未完成"
-              : calls.length + visits.length + " 项"}
+              : tools.length
+                ? tools.length +
+                  " 项" +
+                  (visits.length ? " · 访问网页 " + visits.length + " 次" : "")
+                : calls.length + visits.length + " 项"}
           </TraceDescription>
         </TraceLine>
       </TraceCollapsibleTrigger>
       <TraceCollapsibleContent>
+        {tools.map((tool) => {
+          const state =
+            !active && tool.status === "running" ? "stopped" : tool.status
+          return (
+            <div
+              key={tool.id}
+              className="web-call"
+              data-tool={tool.name}
+              data-status={state}
+            >
+              <TraceIcon>
+                {state === "running" ? (
+                  <Spinner />
+                ) : (
+                  <Icon
+                    icon={
+                      state === "success"
+                        ? Tick02Icon
+                        : state === "error"
+                          ? Cancel01Icon
+                          : MinusSignIcon
+                    }
+                  />
+                )}
+              </TraceIcon>
+              <span>{toolTitle(tool.name)}</span>
+              <span>
+                {
+                  {
+                    running: "执行中",
+                    success: "已完成",
+                    error: "失败",
+                    stopped: "已停止",
+                  }[state]
+                }
+              </span>
+              {tool.detail && <small>{tool.detail}</small>}
+            </div>
+          )
+        })}
         {!!visits.length && (
           <div
             className="web-calls"
@@ -301,7 +351,7 @@ function TestResults({ result }: { result: CheckResult }) {
       </TraceCollapsibleTrigger>
       <TraceCollapsibleContent>
         <p className="mb-2">
-          本机快照 ·{" "}
+          榜单快照 ·{" "}
           {new Date(result.checkedAt).toLocaleString("zh-CN", {
             hour12: false,
           })}{" "}
@@ -354,6 +404,7 @@ export function ArchiveTools({
     !turn.summary &&
     !turn.sources?.length &&
     !turn.visits?.length &&
+    !turn.tools?.length &&
     !turn.install
   )
     return null
@@ -371,7 +422,7 @@ export function ArchiveTools({
             size="xs"
             disabled={busy}
             aria-label="校验归档"
-            title="只读检查这条回答引用的本机榜单，不调用模型"
+            title="只读检查这条回答引用的榜单，不调用模型"
             onClick={() => check(turn)}
           >
             {pending ? (

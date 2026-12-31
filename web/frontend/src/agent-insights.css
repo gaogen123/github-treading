@@ -1,0 +1,31 @@
+.ins-sheet[data-side="right"] {
+  width: min(100%, 32rem);
+  max-width: none;
+}
+.ins-sheet .ins-note {
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--muted-foreground);
+}
+.ins-sheet .ins-stat {
+  display: block;
+  margin-top: 4px;
+  font-size: clamp(15px, 4vw, 20px);
+  overflow-wrap: anywhere;
+}
+.ins-sheet .ins-card {
+  margin-top: 8px;
+  padding: 14px;
+  border-radius: 15px;
+  border: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.ins-sheet .ins-card summary {
+  cursor: pointer;
+  font-weight: 500;
+}
+.ins-sheet .ins-step {
+  border-left: 2px solid var(--primary);
+  padding-left: 10px;
+  font-size: 13px;
+}

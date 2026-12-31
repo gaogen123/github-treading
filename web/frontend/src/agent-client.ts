@@ -1,7 +1,7 @@
 import type { Page, Period } from "./data"
 
 export type PageContext = {
-  page: Exclude<Page, "agent">
+  page: Exclude<Page, "agent" | "knowledge" | "diy">
   date: string
   period: Period
   range?: string
@@ -35,6 +35,50 @@ export type Source = {
   start?: string
   period: Period
   capturedAt?: string
+}
+export type ToolCall = {
+  id: string
+  name: string
+  status: "running" | "success" | "error" | "stopped"
+  detail?: string
+}
+export type Evidence = {
+  id: string
+  repo: string
+  url: string
+  label: string
+  updatedAt?: string
+  excerpt?: string
+}
+const toolNames: Record<string, string> = {
+  apply_project_change: "修改当前项目",
+  query_trending: "查询榜单",
+  analyze_history: "统计上榜记录",
+  search_knowledge: "检索知识库",
+  read_evidence: "读取原文",
+  project_graph: "查询项目关系",
+  read_wiki: "查阅知识 Wiki",
+  wiki_search: "检索 Wiki 正文",
+  wiki_read_page: "阅读 Wiki 页面",
+  wiki_write_page: "保存 Wiki 页面",
+  wiki_replace_text: "修订 Wiki 正文",
+  wiki_flag_issue: "登记 Wiki 问题",
+  wiki_read_issue: "查看 Wiki 问题",
+  wiki_update_issue: "更新 Wiki 问题",
+  discover_repos: "联网发现项目",
+  verify_project: "核实项目资料",
+  fallback: "切换到归档查询",
+}
+export const toolTitle = (name: string) =>
+  Object.hasOwn(toolNames, name) ? toolNames[name] : name
+function mergeById<T extends { id: string | number }>(
+  current: T[] = [],
+  added: T[] = []
+) {
+  const values = new Map(current.map((item) => [item.id, item]))
+  for (const item of added)
+    values.set(item.id, { ...values.get(item.id), ...item })
+  return Array.from(values.values())
 }
 export type WebVisit = {
   id: string
@@ -113,9 +157,18 @@ export type Turn = {
   expanded?: boolean
   step?: number
   sources?: Source[]
+  dynamic?: boolean
+  tools?: ToolCall[]
+  evidence?: Evidence[]
   visits?: WebVisit[]
   summary?: string
   usage?: Usage
+  native?: {
+    threadId: string
+    turnId: string
+    mode: "start" | "continue" | "restore"
+    compacted: boolean
+  }
   install?: { repo: string; command: string | null }
 }
 
@@ -139,12 +192,10 @@ export function readTurns(branch = false): Turn[] {
   const key = branch ? storage + ".original" : storage
   try {
     const turns: Turn[] = JSON.parse(sessionStorage.getItem(key) || "[]")
-    return turns
-      .filter(
-        (t) =>
-          t.id && typeof t.question === "string" && typeof t.answer === "string"
-      )
-      .slice(-24)
+    return turns.filter(
+      (t) =>
+        t.id && typeof t.question === "string" && typeof t.answer === "string"
+    )
   } catch {
     return []
   }
@@ -198,6 +249,62 @@ export async function checkArchive(
   sources: Source[],
   update: (log: CheckLog) => void
 ): Promise<CheckResult> {
+  // The isolated checker accepts at most 185 days per request. Split at
+  // UTC day boundaries so a full-history citation can still be verified.
+  const dayMs = 86400000
+  const iso = (ms: number) => new Date(ms).toISOString().slice(0, 10)
+  const first = Math.min(...sources.map((s) => Date.parse(s.start ?? s.day)))
+  const last = Math.max(...sources.map((s) => Date.parse(s.day)))
+  if (!Number.isFinite(first) || !Number.isFinite(last))
+    throw new Error("归档日期无效。")
+  if (last - first < 185 * dayMs) return checkBatch(sources, update)
+  const suites = new Map<string, Map<string, CheckTest>>()
+  const lines: string[] = []
+  let command = ""
+  let code = 0
+  for (let from = first; from <= last; from += 185 * dayMs) {
+    const start = iso(from)
+    const end = iso(Math.min(last, from + 184 * dayMs))
+    const batch = sources.flatMap((s) => {
+      const begin = s.start ?? s.day
+      if (begin > end || s.day < start) return []
+      return [{
+        ...s,
+        start: begin < start ? start : begin,
+        day: s.day > end ? end : s.day,
+        capturedAt: s.day <= end ? s.capturedAt : undefined,
+      }]
+    })
+    if (!batch.length) continue
+    lines.push(start + " 至 " + end)
+    const result = await checkBatch(batch, (log) =>
+      update({ ...log, lines: [...lines, ...log.lines] })
+    )
+    command = result.command
+    lines.push(...result.lines)
+    code = Math.max(code, result.code)
+    for (const suite of result.suites) {
+      const tests = suites.get(suite.name) ?? new Map<string, CheckTest>()
+      suites.set(suite.name, tests)
+      for (const test of suite.tests) {
+        const prior = tests.get(test.name)
+        const status = [prior?.status, test.status]
+        tests.set(test.name, {
+          name: test.name,
+          status: status.includes("failed") ? "failed" : status.includes("passed") ? "passed" : "skipped",
+          detail: [prior?.detail, test.detail && start + " 至 " + end + " · " + test.detail].filter(Boolean).join("\n"),
+        })
+      }
+    }
+  }
+  return { command, lines, code, checkedAt: Date.now(),
+    suites: Array.from(suites, ([name, tests]) => ({name, tests: [...tests.values()]})) }
+}
+
+async function checkBatch(
+  sources: Source[],
+  update: (log: CheckLog) => void
+): Promise<CheckResult> {
   const response = await fetch("/api/agent/check", {
     method: "POST",
     headers,
@@ -236,23 +343,11 @@ export async function checkArchive(
 
 export async function ask(
   turn: Turn,
-  prior: Turn[],
+  chat: { id: string; active: string; revision: number },
   signal: AbortSignal,
-  update: () => void
+  update: () => void,
+  diyId?: string
 ) {
-  const history = prior
-    .filter((t) => !t.error && t.answer)
-    .slice(-4)
-    .flatMap((t) => [
-      {
-        role: "user",
-        content: ("[" + t.day + " " + t.period + "] " + t.question).slice(
-          0,
-          1300
-        ),
-      },
-      { role: "assistant", content: t.answer.slice(0, 1300) },
-    ])
   const response = await fetch("/api/agent/ask", {
     method: "POST",
     signal,
@@ -261,8 +356,9 @@ export async function ask(
       id: turn.id,
       ...turn.settings,
       question: turn.question,
-      pageContext: turn.pageContext,
-      history,
+      diyId,
+      pageContext: diyId ? undefined : turn.pageContext,
+      chat: { id: chat.id, branch: chat.active, revision: chat.revision },
     }),
   })
   for await (const event of events(response)) {
@@ -272,6 +368,7 @@ export async function ask(
         turn.period = event.period
         break
       case "plan":
+        turn.dynamic = !!event.dynamic
         turn.steps = event.steps
         turn.expanded = event.expanded
         turn.step = 0
@@ -284,20 +381,21 @@ export async function ask(
         break
       case "web": {
         const visit: WebVisit = event.visit
-        const visits = turn.visits ?? []
-        const index = visits.findIndex((v) => v.id === visit.id)
-        turn.visits =
-          index < 0
-            ? [...visits, visit]
-            : visits.map((v, i) => (i === index ? visit : v))
+        turn.visits = mergeById(turn.visits, [visit])
         break
       }
+      case "tool":
+        turn.tools = mergeById<ToolCall>(turn.tools, [event.tool])
+        break
+      case "evidence":
+        turn.evidence = mergeById<Evidence>(turn.evidence, event.sources)
+        break
       case "install":
         turn.install = event.install
         break
       case "sources":
-        turn.sources = event.sources
-        turn.summary = event.summary
+        turn.sources = mergeById<Source>(turn.sources, event.sources)
+        if (event.summary) turn.summary = event.summary
         break
       case "thinking":
         turn.step = (turn.steps?.length ?? 3) - 1
@@ -307,6 +405,9 @@ export async function ask(
         break
       case "usage":
         turn.usage = event.usage
+        break
+      case "native":
+        turn.native = event.native
         break
       case "error":
         if (event.trace?.frames?.length) turn.trace = event.trace

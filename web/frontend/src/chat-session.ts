@@ -1,4 +1,5 @@
 import { createContext, useContext, useRef, useEffect, useState } from "react"
+import { personal, updatePersonal } from "./personal"
 import {
   ask,
   checkArchive,
@@ -32,24 +33,14 @@ export type ChatSummary = Pick<
   Chat,
   "id" | "title" | "revision" | "updatedAt" | "archived"
 > & { branchCount: number }
-const lastKey = "gh-trending.last-chat.v2"
 const uid = () => crypto.randomUUID()
 const clip = (q: string) =>
   Array.from(q.replace(/\s+/g, " ").trim()).slice(0, 48).join("") ||
   "未命名对话"
 function remember(id: string) {
-  try {
-    localStorage.setItem(lastKey, id)
-  } catch {
-    /* Server still has all chats. */
-  }
-}
-function lastId() {
-  try {
-    return localStorage.getItem(lastKey)
-  } catch {
-    return null
-  }
+  return updatePersonal(({ lastChat }) =>
+    lastChat === id ? {} : { lastChat: id }
+  )
 }
 class Conflict extends Error {}
 async function api<T>(action: string, body: unknown = {}): Promise<T> {
@@ -65,14 +56,15 @@ async function api<T>(action: string, body: unknown = {}): Promise<T> {
     throw new Error(
       response.status === 413
         ? "对话过长，请新建对话。"
-        : "无法读写本机对话，请重试。"
+        : "无法读写历史对话，请重试。"
     )
   return response.json()
 }
-const list = async () => (await api<{ chats: ChatSummary[] }>("list")).chats
-const read = (id: string) => api<Chat>("read", { id })
-async function write(chat: Chat) {
-  const saved = await api<Pick<Chat, "revision" | "updatedAt">>("save", chat)
+const list = async (diyId?: string) =>
+  (await api<{ chats: ChatSummary[] }>("list", { diyId })).chats
+const read = (id: string, diyId?: string) => api<Chat>("read", { id, diyId })
+async function write(chat: Chat, diyId?: string) {
+  const saved = await api<Pick<Chat, "revision" | "updatedAt">>("save", { ...chat, diyId })
   return { ...chat, revision: saved.revision, updatedAt: saved.updatedAt }
 }
 function newChat(question: string): Chat {
@@ -115,6 +107,9 @@ function append(chat: Chat, turn: Turn): Chat {
 }
 // Use a stable id so a reload between import and cleanup cannot duplicate a thread.
 async function migrate() {
+  const importedKey = "gh-trending.legacy-chat.imported.v1"
+  const remote = personal().enabled
+  if (remote && sessionStorage.getItem(importedKey)) return
   const recent = readTurns(),
     original = readTurns(true)
   const main = original.length ? original : recent
@@ -142,9 +137,12 @@ async function migrate() {
         chat = c
       })
   }
-  remember(chat.id)
-  saveTurns([])
-  saveTurns([], true)
+  await remember(chat.id)
+  if (remote) sessionStorage.setItem(importedKey, "1")
+  else {
+    saveTurns([])
+    saveTurns([], true)
+  }
 }
 function describe(error: unknown) {
   return error instanceof TypeError
@@ -154,7 +152,7 @@ function describe(error: unknown) {
       : "读取历史对话失败。"
 }
 
-export function useChatSession(enabled: boolean, edit: (text: string) => void) {
+export function useChatSession(enabled: boolean, edit: (text: string) => void, diyId?: string) {
   const [chats, setChats] = useState<ChatSummary[]>([])
   const [current, setCurrent] = useState<Chat | null>(null)
   const [active, setActive] = useState<Turn | null>(null)
@@ -178,7 +176,7 @@ export function useChatSession(enabled: boolean, edit: (text: string) => void) {
 
   function display(chat: Chat | null) {
     setCurrent(chat)
-    remember(chat?.id ?? "")
+    if (!diyId) void remember(chat?.id ?? "")
   }
   function updateList(chat: Chat) {
     const { id, title, revision, updatedAt, archived, branches } = chat
@@ -212,7 +210,7 @@ export function useChatSession(enabled: boolean, edit: (text: string) => void) {
   async function persist(chat: Chat, copyIfStale = false) {
     let saved
     try {
-      saved = await write(chat)
+      saved = await write(chat, diyId)
     } catch (e) {
       if (!copyIfStale || !(e instanceof Conflict)) throw e
       saved = await write({
@@ -220,7 +218,7 @@ export function useChatSession(enabled: boolean, edit: (text: string) => void) {
         id: uid(),
         revision: 0,
         title: clip(chat.title) + "（副本）",
-      })
+      }, diyId)
       setNotice("其他页面更新了原对话，本次内容已另存为副本。")
     }
     display(saved)
@@ -228,12 +226,13 @@ export function useChatSession(enabled: boolean, edit: (text: string) => void) {
     return saved
   }
   async function load() {
-    if (!ready) await migrate()
-    const rows = await list()
+    // Only the global agent owns legacy browser history and the lastChat preference.
+    if (!ready && !diyId) await migrate()
+    const rows = await list(diyId)
     setChats(rows)
-    const target = ready ? current?.id : lastId()
+    const target = ready ? current?.id : diyId ? null : personal().lastChat
     const id = target === null ? rows.find((r) => !r.archived)?.id : target
-    if (id && rows.some((r) => r.id === id)) display(await read(id))
+    if (id && rows.some((r) => r.id === id)) setCurrent(await read(id, diyId))
     else setCurrent(null)
     setReady(true)
   }
@@ -255,7 +254,7 @@ export function useChatSession(enabled: boolean, edit: (text: string) => void) {
   function select(id: string) {
     if (busy) return
     void run(async () => {
-      const chat = await read(id)
+      const chat = await read(id, diyId)
       display(chat)
       edit("")
     })
@@ -273,8 +272,8 @@ export function useChatSession(enabled: boolean, edit: (text: string) => void) {
   ) {
     if (busy) return
     void run(async () => {
-      const base = current?.id === id ? current : await read(id)
-      const saved = await write({ ...base, ...patch })
+      const base = current?.id === id ? current : await read(id, diyId)
+      const saved = await write({ ...base, ...patch }, diyId)
       updateList(saved)
       if (id === current?.id) {
         display(saved.archived ? null : saved)
@@ -356,15 +355,14 @@ export function useChatSession(enabled: boolean, edit: (text: string) => void) {
       const turn: Turn = {
         id: uid(),
         question: question.trim(),
-        pageContext: retry ? past.at(-1)?.pageContext : pageContext,
+        pageContext: diyId ? undefined : retry ? past.at(-1)?.pageContext : pageContext,
         day: "",
         period: "daily",
         settings,
         answer: "",
       }
       const base = current ?? newChat(turn.question)
-      const prior = retry ? past.slice(0, -1) : past
-      const path = retry ? fork(base, prior.length) : base
+      const path = retry ? fork(base, Math.max(0, past.length - 1)) : base
       // Persist the question first. A closed tab can't leave a fake running response.
       const saved = await persist(
         append(path, { ...turn, error: "生成中断，可重试。" }),
@@ -376,7 +374,7 @@ export function useChatSession(enabled: boolean, edit: (text: string) => void) {
       setActive({ ...turn })
       const started = performance.now()
       try {
-        await ask(turn, prior, controller.signal, () => setActive({ ...turn }))
+        await ask(turn, saved, controller.signal, () => setActive({ ...turn }), diyId)
       } catch (e) {
         turn.error = controller.signal.aborted ? "已停止生成" : describe(e)
       } finally {

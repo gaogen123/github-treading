@@ -1,0 +1,135 @@
+.rq {
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.6;
+}
+.rq-table {
+  overflow-x: auto;
+  border: 1px solid var(--outline);
+  border-radius: 16px;
+}
+.rq-table table {
+  width: 100%;
+  white-space: nowrap;
+  text-align: right;
+}
+.rq-table :is(td, th) {
+  padding: 11px clamp(10px, 2cqw, 22px);
+}
+.rq-table :is(td, th):first-child {
+  text-align: left;
+}
+.rq-table thead {
+  background: var(--soft);
+  color: var(--ink);
+  font-size: 12px;
+}
+.rq-table tr + tr {
+  border-top: 1px solid var(--outline);
+}
+.rq-notes {
+  margin: 10px 0 18px;
+  font-size: 13px;
+}
+.rq summary,
+.rq button:not(:disabled) {
+  cursor: pointer;
+}
+.rq-votes,
+.rq-top {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 20px;
+}
+.rq-votes > div {
+  display: grid;
+  gap: 3px;
+  padding: 12px 18px;
+  border: 1px solid var(--outline);
+  border-radius: 16px;
+}
+.rq-votes strong {
+  font-size: 20px;
+}
+.rq-votes :is(small, span),
+.rq-case small,
+.rq-proof p {
+  font-size: 13px;
+  color: var(--ink);
+}
+.rq-case small.kb-accent {
+  color: var(--action);
+}
+.rq-case {
+  border-top: 1px solid var(--outline);
+}
+.rq-choice,
+.rq-case summary {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.rq-case summary {
+  font-weight: 560;
+  padding: 14px 4px;
+}
+.rq-case summary > span:before {
+  content: "›";
+  color: var(--ink);
+  margin-right: 10px;
+  transition: transform 0.15s;
+  display: inline-block;
+}
+.rq-case[open] {
+  padding-bottom: 16px;
+}
+.rq-case[open] summary > span:before {
+  transform: rotate(90deg);
+}
+.rq-case summary:hover,
+.rq-case[open] summary {
+  color: var(--action);
+}
+.rq-top {
+  margin: 10px 0 16px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.rq-top > div,
+.rq-claim {
+  padding: 14px;
+  background: var(--soft);
+  border-radius: 14px;
+}
+.rq-proof {
+  margin: 10px 0;
+  padding-left: 12px;
+  border-left: 2px solid var(--outline);
+}
+.rq-proof p {
+  white-space: pre-wrap;
+}
+.rq-claim,
+.rq-choice {
+  margin-top: 12px;
+}
+.rq-key,
+.rq-choice,
+.rq-top {
+  font-size: 13px;
+}
+@container (max-width: 540px) {
+  .rq-votes,
+  .rq-top {
+    grid-template-columns: 1fr;
+  }
+  .rq-votes > div {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+    justify-content: space-between;
+  }
+}

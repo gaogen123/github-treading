@@ -111,9 +111,12 @@ import {
   stamp,
   useApi,
 } from "./data"
+import { refreshPersonal, toggleFavorite, usePersonal } from "./personal"
 import "./explorer.css"
 
 const TrendingAgent = lazy(() => import("./TrendingAgent"))
+const Knowledge = lazy(() => import("./Knowledge"))
+const ProjectDIY = lazy(() => import("./ProjectDIY"))
 
 const titles = {
   hot: "热门项目",
@@ -121,6 +124,8 @@ const titles = {
   cross: "跨榜项目",
   saved: "我的收藏",
   tags: "标签管理",
+  knowledge: "知识库管理",
+  diy: "项目 DIY",
   agent: "Trending Agent",
 }
 const parsePage = () => {
@@ -128,20 +133,12 @@ const parsePage = () => {
   return Object.hasOwn(sections, x) ? (x as Page) : "hot"
 }
 const all = "全部语言"
-const storage = "gh-trending.favorites.v1"
 const orderBy = {
   rank: "默认排名",
   stars_period: "新增 Star",
   stars_total: "累计 Star",
 }
 type Sort = keyof typeof orderBy
-function readSaved(): Repo[] {
-  try {
-    return JSON.parse(localStorage.getItem(storage) || "[]")
-  } catch {
-    return []
-  }
-}
 function Choice({
   options,
   value,
@@ -199,7 +196,8 @@ export default function Explorer() {
   const tag =
     tags.includes(selectedTag) || selectedTag === "未标注" ? selectedTag : ""
   const [sort, order] = useState<Sort>("rank")
-  const [saved, save] = useState<Repo[]>(readSaved)
+  const profile = usePersonal()
+  const saved = profile.favorites
   const [detail, open] = useState<Repo | null>(null)
   const [agentDraft, setAgentDraft] = useState("")
   const [askOpen, setAskOpen] = useState(false)
@@ -222,6 +220,8 @@ export default function Explorer() {
   const byRepo = ranks(snap)
   const cross = Array.from(byRepo.values()).filter((v) => v.length > 1)
   const agent = page === "agent"
+  const knowledge = page === "knowledge"
+  const diy = page === "diy"
   const managing = page === "tags"
   const hot = page === "hot",
     past = page === "history",
@@ -325,15 +325,12 @@ export default function Explorer() {
     move(1)
   }
   function toggle(r: Repo) {
-    const next = saved.some((a) => a.repo === r.repo)
-      ? saved.filter((a) => a.repo !== r.repo)
-      : [r, ...saved]
-    localStorage.setItem(storage, JSON.stringify(next))
-    save(next)
+    void toggleFavorite(r)
   }
   function refresh() {
     reload((v) => v + 1)
     void reloadTags()
+    void refreshPersonal()
   }
   useEffect(() => {
     const tick = window.setInterval(() => reload((v) => v + 1), 180000)
@@ -357,11 +354,15 @@ export default function Explorer() {
       reset()
       open(null)
     }
-    const sync = () => save(readSaved())
+    const sync = () => void refreshPersonal()
+    const initial = window.setTimeout(sync, 0)
+    window.addEventListener("focus", sync)
     window.addEventListener("hashchange", route)
     window.addEventListener("keydown", key)
     window.addEventListener("storage", sync)
     return () => {
+      window.clearTimeout(initial)
+      window.removeEventListener("focus", sync)
       window.clearInterval(tick)
       window.removeEventListener("hashchange", route)
       window.removeEventListener("keydown", key)
@@ -373,7 +374,8 @@ export default function Explorer() {
     req?.error ||
     ((past || managing) && trends?.error) ||
     datesReq?.data?.dates.length === 0
-  const active = (item: Repo) => saved.some((x) => x.repo === item.repo)
+  const active = (item: Repo) =>
+    saved.some((x) => x.repo.toLowerCase() === item.repo.toLowerCase())
   const rankFor = (r: Repo, k: Period) =>
     group(r.repo).find((b) => b.period === k)?.rank
   const dayText = stamp(snap?.captured_at || null)
@@ -400,7 +402,7 @@ export default function Explorer() {
   }
   const filtered = lang !== all || q.trim() || tag
   const pageContext: PageContext | undefined =
-    page === "agent"
+    page === "agent" || page === "knowledge" || page === "diy"
       ? undefined
       : {
           page,
@@ -440,18 +442,16 @@ export default function Explorer() {
         topRepo={
           agent && day === dates[0] ? snap?.lists.daily[0]?.repo : undefined
         }
-        showRanking={(date, period) => {
-          pick(date)
-          setP(period)
-          go("hot")
-        }}
       />
     </Suspense>
   )
   return (
     <TooltipProvider>
       <SidebarProvider>
-        <ChatProvider enabled={agent || askOpen} edit={setAgentDraft}>
+        <ChatProvider
+          enabled={profile.ready && (agent || askOpen)}
+          edit={setAgentDraft}
+        >
           <Navigation
             page={page}
             go={go}
@@ -495,31 +495,35 @@ export default function Explorer() {
                       : dayText + " 采集"}
                   </span>
                 )}
-                <Tooltip>
-                  <TooltipTrigger
-                    render={
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        aria-label="刷新数据"
-                        aria-busy={!!spinning}
-                        onClick={refresh}
-                      />
-                    }
-                  >
-                    {spinning ? (
-                      <Spinner aria-label="正在刷新" />
-                    ) : (
-                      <Icon icon={RefreshIcon} />
-                    )}
-                  </TooltipTrigger>
-                  <TooltipContent>
-                    {isArchive ? "重新读取所选日期的快照" : "重新读取本机数据"}
-                  </TooltipContent>
-                </Tooltip>
-                <div className="mx-1 h-4">
-                  <Separator orientation="vertical" />
-                </div>
+                {!diy && (
+                  <>
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            aria-label="刷新数据"
+                            aria-busy={!!spinning}
+                            onClick={refresh}
+                          />
+                        }
+                      >
+                        {spinning ? (
+                          <Spinner aria-label="正在刷新" />
+                        ) : (
+                          <Icon icon={RefreshIcon} />
+                        )}
+                      </TooltipTrigger>
+                      <TooltipContent>
+                        {isArchive ? "重新读取所选日期的快照" : "重新读取数据"}
+                      </TooltipContent>
+                    </Tooltip>
+                    <div className="mx-1 h-4">
+                      <Separator orientation="vertical" />
+                    </div>
+                  </>
+                )}
                 <AnimatedThemeToggler
                   className={buttonVariants({ variant: "ghost", size: "icon" })}
                   aria-label="切换主题"
@@ -536,19 +540,48 @@ export default function Explorer() {
                 />
               </div>
             </header>
+            {profile.error && (
+              <div
+                role="alert"
+                className="flex flex-wrap items-center justify-center gap-2 border-b bg-background px-3 py-1 text-xs text-destructive"
+              >
+                {profile.error}
+                <Button
+                  variant="outline"
+                  size="xs"
+                  onClick={() => void refreshPersonal()}
+                >
+                  重新读取
+                </Button>
+              </div>
+            )}
             {agent && day && !datesReq?.error ? (
               chatView
             ) : (
               <section className="workspace">
-                {hasError ? (
+                {diy ? (
+                  <Suspense fallback={<Skeleton className="h-96" />}>
+                    <ProjectDIY />
+                  </Suspense>
+                ) : knowledge ? (
+                  <Suspense fallback={<Skeleton className="h-96" />}>
+                    <Knowledge version={ver} inputRef={input} />
+                  </Suspense>
+                ) : hasError ? (
                   <Alert>
-                    <AlertTitle>未能加载本机归档</AlertTitle>
+                    <AlertTitle>未能加载榜单归档</AlertTitle>
                     <AlertDescription>
-                      检查采集服务与数据目录后重试。
+                      检查采集服务与数据库连接后重试。
                       <Button onClick={refresh}>重试</Button>
                     </AlertDescription>
                   </Alert>
-                ) : !snap || ((past || managing) && !history) ? (
+                ) : fav && !profile.ready && profile.error ? (
+                  <Alert>
+                    <AlertTitle>无法读取收藏</AlertTitle>
+                  </Alert>
+                ) : !snap ||
+                  (fav && !profile.ready) ||
+                  ((past || managing) && !history) ? (
                   <div className="flex flex-col gap-4">
                     <Skeleton className="h-10 w-44" />
                     <Skeleton className="h-96" />
@@ -583,11 +616,14 @@ export default function Explorer() {
                           </p>
                         )}
                         {page === "cross" && (
-                          <p>本机统计 · 同一天出现在两个或更多榜单的项目</p>
+                          <p>同一天出现在两个或更多榜单的项目</p>
                         )}
                         {fav && (
                           <p>
-                            收藏保存在当前浏览器，展示项目最近一次上榜的数据
+                            {profile.enabled
+                              ? "收藏同步到远程数据库"
+                              : "收藏保存在当前浏览器"}
+                            ，展示项目最近一次上榜的数据
                           </p>
                         )}
                       </div>
@@ -1001,7 +1037,7 @@ export default function Explorer() {
                 )}
               </section>
             )}
-            {!agent && (
+            {!agent && !diy && (
               <Sheet open={askOpen} onOpenChange={setAskOpen}>
                 <SheetTrigger
                   render={
@@ -1011,9 +1047,10 @@ export default function Explorer() {
                       size="lg"
                       className="ask-ai"
                       aria-label="Ask AI"
-                      title="结合当前页面向 Trending Agent 提问"
+                      title={knowledge ? "向 Trending Agent 提问" : "结合当前页面向 Trending Agent 提问"}
                       disabled={
                         !!hasError ||
+                        !profile.ready ||
                         !snap ||
                         ((past || fav) && !history) ||
                         (managing && !tagScope)
@@ -1033,9 +1070,10 @@ export default function Explorer() {
                       <Icon icon={AiChat02Icon} size={20} />
                       Ask AI
                       <Badge variant="secondary">
-                        {(managing ? (tagScope?.total || 0) > 15 : pages > 1) &&
+                        {knowledge && "全库提问"}
+                        {!knowledge && (managing ? (tagScope?.total || 0) > 15 : pages > 1) &&
                           `第 ${pageContext?.pageNumber} 页 · `}
-                        本页 {pageContext?.repos.length} 个项目
+                        {!knowledge && `本页 ${pageContext?.repos.length} 个项目`}
                       </Badge>
                     </SheetTitle>
                     <SheetDescription className="truncate" title={scope}>

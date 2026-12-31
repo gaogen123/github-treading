@@ -12,6 +12,8 @@ from http.client import HTTPConnection
 from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT / "web"))
+import app_store
 DATA = ROOT / "data"
 BJ = timezone(timedelta(hours=8))
 PY = ROOT / ".venv" / "Scripts" / "python.exe"
@@ -104,18 +106,29 @@ def update_sites():
     sites = ROOT / "web" / "dist" / "sites.json"
     if not sites.parent.is_dir():
         return
-    if sites.exists() and sites.stat().st_mtime >= (DATA / "latest.json").stat().st_mtime:
+    if app_store.enabled():
+        progress, revision = app_store.state("site_refresh", {})
+        current = datetime.now(BJ).date().isoformat()
+        if progress.get("day") == current:
+            return
+    elif sites.exists() and sites.stat().st_mtime >= (DATA / "latest.json").stat().st_mtime:
         return
     with (ROOT / "collect.log").open("ab") as log:
         subprocess.run([str(PY), "-X", "utf8", str(ROOT / "repo_sites.py"), "--refresh", "16"],
                        cwd=ROOT, env=github_env(), timeout=180, check=True,
                        stdout=log, stderr=subprocess.STDOUT,
                        creationflags=subprocess.CREATE_NO_WINDOW)
+    if app_store.enabled():
+        app_store.save_state("site_refresh", {"day": current}, revision)
 
 
 def collect(day, tmp):
     dated, latest = DATA / (day + ".json"), DATA / "latest.json"
-    if dated.exists() and "--force" not in sys.argv:
+    if app_store.enabled():
+        if "--force" not in sys.argv and day in app_store.snapshot_rows():
+            logging.info("Already saved remotely %s", day)
+            return
+    elif dated.exists() and "--force" not in sys.argv:
         try:
             counts = snapshot(dated, day)
         except (ValueError, KeyError, TypeError, AttributeError):
@@ -137,14 +150,18 @@ def collect(day, tmp):
     counts = snapshot(fresh, day)
     if fresh.read_bytes() != (tmp / "latest.json").read_bytes():
         raise ValueError("latest.json does not match dated file")
-    os.replace(fresh, dated)
-    os.replace(tmp / "latest.json", latest)
+    if app_store.enabled():
+        app_store.save_snapshot(day, fresh.read_bytes())
+    else:
+        os.replace(fresh, dated)
+        os.replace(tmp / "latest.json", latest)
     logging.info("Saved %s %s", day, counts)
 
 
 if __name__ == "__main__":
     try:
-        DATA.mkdir(exist_ok=True)
+        if not app_store.enabled():
+            DATA.mkdir(exist_ok=True)
         with (ROOT / "collect.lock").open("a+b") as lock:
             msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
             with TemporaryDirectory(dir=ROOT, prefix="staging-") as tmp:

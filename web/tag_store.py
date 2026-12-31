@@ -4,6 +4,7 @@ import os
 import threading
 import time
 import unicodedata
+import app_store
 from datetime import datetime, timedelta, timezone
 
 BJ = timezone(timedelta(hours=8))
@@ -87,8 +88,15 @@ class TagStore:
         self.job = dict(running=False, total=0, done=0, failed=0, error="")
         self.cancel = threading.Event()
         self.state = None
+        self.revision = 0
 
     def _load(self):
+        if app_store.enabled():
+            if self.state is None or not self.job["running"]:
+                fresh, revision = app_store.state("tags", {"tags": DEFAULT_TAGS, "assignments": {}})
+                if self.state is None or revision != self.revision:
+                    self.state, self.revision = fresh, revision
+            return self.state
         if self.state is None:
             if self.path.exists():
                 self.state = json.loads(self.path.read_text(encoding="utf-8"))
@@ -102,7 +110,10 @@ class TagStore:
         state = dict(self.state, tags=tags, assignments=assignments, generated=generated)
         if reviewed_on:
             state["lastReviewDay"] = reviewed_on
-        save(self.path, state)
+        if app_store.enabled():
+            self.revision = app_store.save_state("tags", state, self.revision)
+        else:
+            save(self.path, state)
         self.state = state
 
     def snapshot(self):
@@ -197,8 +208,12 @@ class TagStore:
                     break
                 with self.lock:
                     self.job["stage"] = "读取 Topics 和 README"
+                    # The queued projects already have user approval for classification.
+                    # Keep generating a missing brief even if a manual assignment wins
+                    # the race before this worker has picked up the first batch.
                     rows = [item.copy() for k, item, before in batch
-                            if self.state["assignments"].get(k) is before]
+                            if self.state["assignments"].get(k) is before
+                            or not self.state["assignments"].get(k, {}).get("brief")]
                 # Always collect both sets. The GitHub response can supply the official URL.
                 github = enrich(rows, 2, self.cancel)
                 if self.cancel.is_set():

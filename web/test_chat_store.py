@@ -12,6 +12,8 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from agent_api import produce
+from agent_context import model_history
+from chat_store import BranchHistory, _branch_history, saved_history
 from server import create_server
 
 
@@ -84,6 +86,71 @@ class ChatTests(unittest.TestCase):
         finally:
             client.close()
 
+    def test_diy_scope_cannot_read_reassign_or_resume_another_chat(self):
+        key, other = str(uuid4()), str(uuid4())
+        chat, ordinary = dict(fixture(),diyId=key), fixture()
+        for doc in (chat,ordinary):
+            doc.update(self.request("save",doc))
+        self.assertEqual([r["id"] for r in self.request("list")["chats"]],[ordinary["id"]])
+        self.assertEqual([r["id"] for r in self.request("list",{"diyId":key})["chats"]],[chat["id"]])
+        self.assertEqual(self.request("list",{"diyId":other}),{"chats":[]})
+        self.request("list",{"diyId":None},status=400)
+        self.request("save",dict(chat,diyId=other),status=409)
+        self.request("save",dict(ordinary,diyId=key),status=409)
+        self.request("read",{"id":chat["id"]},status=404)
+        self.request("read",{"id":chat["id"],"diyId":other},status=404)
+        self.assertEqual(self.request("read",{"id":chat["id"],"diyId":key}),chat)
+        pending = chat["branches"][1]["ids"][-1]
+        ref = dict(id=chat["id"],branch=chat["active"],revision=chat["revision"])
+        body = dict(id=pending,question=chat["turns"][pending]["question"],chat=ref)
+        self.request("/api/agent/ask",body,status=404)
+        self.request("/api/agent/ask",dict(body,diyId=other),status=404)
+        with patch("project_diy._read",return_value=({"id":key,"brief":"项目需求"},None)), \
+                patch("agent_api.produce",side_effect=lambda events,*_,**kw: events.put({"type":"done"})) as worker:
+            self.request("/api/agent/ask",dict(body,diyId=key))
+            self.assertEqual(worker.call_args.kwargs["diy"]["brief"],"项目需求")
+            self.assertIsInstance(worker.call_args.args[7],BranchHistory)
+
+    def test_diy_context_only_from_server_and_read_errors_are_private(self):
+        key = str(uuid4())
+        body = dict(id=str(uuid4()),diyId=key,question="改进当前项目",files=["恶意外传源码"])
+        with patch("project_diy._read") as read:
+            for invalid in (dict(diyId=None),dict(diyId="bad"),dict(pageContext={})):
+                self.request("/api/agent/ask",{**body,**invalid},status=400)
+            read.assert_not_called()
+            read.side_effect = ValueError("private")
+            self.request("/api/agent/ask",body,status=404)
+            read.side_effect = OSError("private")
+            self.assertNotIn("private",str(self.request("/api/agent/ask",body,status=503)))
+            read.side_effect = None
+            read.return_value = (dict(id=key,brief="需求",files=[{"path":"app/app.js","content":"render()"}],
+                                      deployment={"host":"private"}),None)
+            with patch("codex_bridge.stream_answer",return_value=iter(["建议"])) as answer, \
+                    patch("agent_api._dynamic_enabled",return_value=False):
+                self.request("/api/agent/ask",body)
+                prompt = answer.call_args.args[0]
+                self.assertNotIn("恶意外传源码",prompt)
+                self.assertNotIn("private",prompt)
+                data = json.loads(prompt)["当前DIY项目"]
+                self.assertEqual(data["files"][0]["content"],"render()")
+                self.assertEqual(data["version"],1)
+                self.assertIn("只读咨询",answer.call_args.kwargs["instructions"])
+
+    def test_diy_api_consultation_excludes_credentials_and_records(self):
+        from agent_api import _diy_snapshot
+        key = str(uuid4())
+        spec = {"title":"任务 API","resources":[{"name":"tasks",
+                "fields":[{"name":"title","type":"string"}],"rows":[{"title":"private"}]}]}
+        project = dict(id=key,kind="api",version=3,revision=7,changes=["添加标题"],
+                       apiSpec=spec,apiToken="private",deployment={"url":"private"},
+                       files=[{"path":"spec.json","content":"private"}])
+        with patch("project_diy._read",return_value=(project,None)):
+            context = _diy_snapshot(key)
+        self.assertNotIn("private",str(context))
+        self.assertEqual(context["apiSpec"]["resources"][0]["name"],"tasks")
+        self.assertEqual(context["changes"],["添加标题"])
+        self.assertEqual((context["kind"],context["version"],context["revision"]),("api",3,7))
+
     def test_restart_preserves_shared_turns_metadata_and_pending_answer(self):
         self.assertFalse(self.db.exists())
         self.assertEqual(self.request("list"), {"chats": []})
@@ -116,6 +183,69 @@ class ChatTests(unittest.TestCase):
         self.request("save", chat, status=400)
         test["status"] = "skipped"
         self.request("save", chat)
+
+    def test_resume_saved_branch_preserves_long_answer_and_excludes_retry_sibling(self):
+        chat = fixture()
+        first, pending = chat["branches"][1]["ids"]
+        other = chat["branches"][0]["ids"][-1]
+        chat["turns"][first].update(question="推荐视频工具", answer="工具介绍" * 15000 + "\nC. 软件、网站、App 产品宣传片")
+        chat["turns"][other]["answer"] = "C. 其他分支"
+        chat["turns"][pending]["question"] = "C选项"
+        for i in range(6):
+            tid = str(uuid4())
+            chat["branches"][1]["ids"].insert(-1, tid)
+            chat["turns"][tid] = dict(chat["turns"][first], id=tid, question=f"问题{i}", answer=f"回答{i}")
+        chat["turns"][tid]["error"] = "已停止"
+        chat.update(self.request("save", chat))
+        self.stop()
+        self.start()
+        ref = dict(id=chat["id"], branch=chat["active"], revision=chat["revision"])
+        body = dict(id=pending, question="C选项", chat=ref)
+        with patch("agent_api.produce", side_effect=lambda events, *_: events.put({"type": "done"})) as worker:
+            self.request("/api/agent/ask", body)
+            prior = worker.call_args.args[7]
+        self.assertIsInstance(prior, BranchHistory)
+        self.assertEqual((prior.chat_id, prior.branch_id, prior.turn_id), (chat["id"], chat["active"], pending))
+        self.assertEqual(prior.parent_id, chat["branches"][0]["id"])
+        self.assertEqual(prior.ids, tuple(chat["branches"][1]["ids"][:-2]))
+        self.assertEqual(json.loads(json.dumps(prior)), list(prior))
+        self.assertEqual(prior[0]["content"], "[2026-12-29 weekly] 推荐视频工具")
+        messages = model_history(prior)
+        self.assertEqual(len(messages), 12)
+        self.assertEqual(messages[0], {"role": "user", "content": "推荐视频工具"})
+        self.assertEqual(messages[1]["content"], chat["turns"][first]["answer"])
+        self.assertEqual(messages[-1]["content"], "回答4")
+        self.assertNotIn("其他分支", str(messages))
+        for change in (dict(chat=dict(ref, revision=0)), dict(chat=dict(ref, branch=chat["branches"][0]["id"])),
+                       dict(id=first), dict(question="另一问题")):
+            self.request("/api/agent/ask", {**body, **change}, status=409)
+        self.request("/api/agent/ask", dict(body, history=[]), status=400)
+
+    def test_long_history_preserves_earlier_turns_and_middle_of_latest_answer(self):
+        chat = fixture()
+        ids = chat["branches"][0]["ids"]
+        long_answer = "开头" + "超长段落🎬" * 7500 + "C. 产品宣传片" + "后文" * 16000
+        chat["turns"][ids[-1]]["answer"] = long_answer
+        history = _branch_history(chat, ids)
+        self.assertEqual(len(history), 4)
+        self.assertEqual(history[1]["content"], chat["turns"][ids[0]]["answer"])
+        self.assertEqual(history[3]["content"], long_answer)
+        self.assertEqual(chat["turns"][ids[-1]]["answer"], long_answer)
+
+    def test_empty_root_history_still_identifies_branch_and_pending_turn(self):
+        chat = fixture()
+        root = chat["branches"][0]
+        first, pending = root["ids"]
+        chat["turns"][first]["answer"] = "  "
+        chat["active"] = root["id"]
+        chat.update(self.request("save", chat))
+        ref = dict(id=chat["id"], branch=root["id"], revision=chat["revision"])
+        status, prior = saved_history(self.httpd, ref, pending, chat["turns"][pending]["question"])
+        self.assertEqual(status, 200)
+        self.assertEqual(prior, [])
+        self.assertEqual(prior.ids, ())
+        self.assertIsNone(prior.parent_id)
+        self.assertEqual((prior.chat_id, prior.branch_id, prior.turn_id), (chat["id"], root["id"], pending))
 
     def test_real_stream_failure_frames_and_storage(self):
         chat = fixture()

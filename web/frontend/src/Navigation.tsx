@@ -8,6 +8,7 @@ import {
   Layers01Icon,
   Bookmark02Icon,
   Database02Icon,
+  BlocksIcon,
   GridViewIcon,
   Calendar03Icon,
   ArrowUp01Icon,
@@ -43,6 +44,8 @@ export const sections = {
   cross: "跨榜分析",
   saved: "我的收藏",
   tags: "标签管理",
+  knowledge: "知识库管理",
+  diy: "项目 DIY",
   agent: "Trending Agent",
 }
 const icons = {
@@ -51,6 +54,8 @@ const icons = {
   cross: Layers01Icon,
   saved: Bookmark02Icon,
   tags: Tag01Icon,
+  knowledge: Database02Icon,
+  diy: BlocksIcon,
   agent: AiChat02Icon,
 }
 
@@ -70,7 +75,9 @@ export function QuickDock({
       active: key === page,
       run: () => go(key),
     })),
-    { name: "搜索项目", icon: Search01Icon, active: false, run: search },
+    ...(page === "diy"
+      ? []
+      : [{ name: "搜索项目", icon: Search01Icon, active: false, run: search }]),
     {
       name: "回到顶部",
       icon: ArrowUp01Icon,
@@ -223,7 +230,7 @@ export function Navigation({
         </SidebarGroup>
         {page === "agent" ? (
           <ChatHistory />
-        ) : page === "tags" ? null : (
+        ) : page === "tags" || page === "knowledge" || page === "diy" ? null : (
           <>
             <div className="mx-5">
               <Separator />
@@ -267,7 +274,7 @@ export function Navigation({
         <SidebarFooter>
           <div className="archive">
             <div className="between">
-              <Icon icon={Database02Icon} /> 本地归档{" "}
+              <Icon icon={Database02Icon} /> 榜单归档{" "}
               <span>
                 <SidebarCount value={dates.length} /> 天
               </span>

@@ -131,16 +131,17 @@ class LocalServerTests(unittest.TestCase):
                                 page=page, on_event=events.append)
         self.assertIn("本页 2026-06-30 至 2026-12-31 日榜", context)
         self.assertIn('[[1,185,1,"2026-12-31",1]]', context)
-        self.assertEqual(len(schedule(events[-1]["sources"])), 185)
+        self.assertIn("2026-06-29", [s.get("start") for s in events[-1]["sources"]])
+        self.assertIn('"有快照天数":186',context)
         with self.assertRaises(ValueError):
             schedule([dict(id=1, day=dates[-1], start=dates[0], period="daily")])
         self.assertEqual(MAX_DAYS, 185)
         for question, first in (("近半年日榜", "2026-06-30"), ("近 6 个月", "2026-06-30"),
-                                ("日榜历史趋势", "2026-09-30")):
+                                ("日榜历史趋势", "2026-06-29")):
             context = build_context(self.data, dates[-1], "daily", question, [])
             self.assertIn(f'历史窗口：{{"起":"{first}"', context)
         context = build_context(self.data, dates[-1], "daily", "本页项目", [], page=dict(page, page="tags"))
-        self.assertIn('三榜按日期去重 [序号,上榜天数,最后上榜日]：[[1,185,"2026-12-31"]]', context)
+        self.assertIn('三榜按日期去重 [序号,上榜天数,最后上榜日]：[[1,186,"2026-12-31"]]', context)
 
     def test_errors(self):
         self.get("/api/snapshot?date=2026-02-30", 400)

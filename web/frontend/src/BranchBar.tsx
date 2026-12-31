@@ -17,6 +17,8 @@ import {
   PopoverTitle,
 } from "@/components/ui/popover"
 import { useChats } from "./chat-session"
+import { usePersonal } from "./personal"
+import { ProjectHistory } from "./ChatHistory"
 
 function Switcher({ focus }: { focus: () => void }) {
   const { current, branch, busy, switchBranch, renameBranch, split } =
@@ -149,9 +151,11 @@ function Switcher({ focus }: { focus: () => void }) {
 export function BranchBar({
   hasDraft,
   focus,
+  project,
 }: {
   hasDraft: boolean
   focus: () => void
+  project?: boolean
 }) {
   const {
     current,
@@ -165,9 +169,11 @@ export function BranchBar({
     notice,
     unsaved,
   } = useChats()
+  const profile = usePersonal()
   return (
     <>
       <div className="agent-bar">
+        {project && <ProjectHistory />}
         {current && (
           <div className="chat-heading">
             <strong className="truncate" title={current.title}>
@@ -183,7 +189,9 @@ export function BranchBar({
                     ? "正在生成"
                     : busy
                       ? "同步中…"
-                      : "已保存到本机"}
+                      : profile.enabled
+                        ? "已保存到远程"
+                        : "已保存到本机"}
             </span>
           </div>
         )}

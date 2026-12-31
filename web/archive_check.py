@@ -165,14 +165,21 @@ def _emit(kind, **fields):
     print(json.dumps({"type": kind, **fields}, ensure_ascii=False), flush=True)
 
 
-def run(root, sources):
+def run(root, sources, archives=None):
     dates = schedule(sources)
     root = root.resolve()
     suites = {}
     count = sum(len(periods) for periods in dates.values())
-    _emit("line", text=f"仅校验本机归档 · {len(dates)} 天 · 去重后 {count} 份榜单，不查询实时 GitHub")
+    source = "远程" if archives is not None else "本机"
+    _emit("line", text=f"仅校验{source}归档 · {len(dates)} 天 · 去重后 {count} 份榜单，不查询实时 GitHub")
     for i, day in enumerate(sorted(dates), 1):
-        snap, error = _read(root, day)
+        if archives is None:
+            snap, error = _read(root, day)
+        else:
+            snap = archives.get(day)
+            error = None if snap else "缺少快照"
+            if snap and (snap.get("date") != day or not isinstance(snap.get("lists"), dict)):
+                snap, error = None, "日期或榜单结构不符"
         for period, expected in dates[day].items():
             if period not in suites:
                 suites[period] = Suite(period)
@@ -193,8 +200,8 @@ def run(root, sources):
 
 if __name__ == "__main__":
     try:
-        request = json.loads(sys.stdin.buffer.read(65537))
-        code = run(Path(request["data"]), request["sources"])
+        request = json.loads(sys.stdin.buffer.read(MAX_BYTES * MAX_DAYS + 65537))
+        code = run(Path(request["data"]), request["sources"], request.get("archives"))
     except Exception:
         _emit("error", text="无法读取本机校验参数或归档。")
         code = 2

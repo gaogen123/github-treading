@@ -8,6 +8,7 @@ import socket
 import ssl
 import time
 from datetime import datetime, timezone, timedelta
+from email.utils import parsedate_to_datetime
 from urllib.parse import quote, urljoin, urlsplit
 
 _SEARCH = {
@@ -29,6 +30,18 @@ def _bucket(parts):
 
 
 def _rate_limit(bucket, response):
+    if bucket and response.status in (403, 429):
+        retry = response.getheader("Retry-After")
+        if retry:
+            now = int(time.time())
+            try:
+                seconds = (int(retry) if retry.isdecimal() else
+                           int(parsedate_to_datetime(retry).timestamp()) - now)
+            except (ValueError, TypeError, OverflowError, AttributeError):
+                seconds = 60
+            _resume[bucket] = max(_resume[bucket], now + max(1, min(86400, seconds)) + 1)
+        elif response.status == 429:
+            _resume[bucket] = max(_resume[bucket], int(time.time()) + 60)
     if bucket and response.getheader("X-RateLimit-Remaining") == "0":
         reset = response.getheader("X-RateLimit-Reset") or ""
         now = int(time.time())
@@ -95,8 +108,14 @@ class _Visible(HTMLParser):
         super().__init__()
         self.skip = []
         self.parts = []
+        self.description = ""
 
     def handle_starttag(self, tag, attrs):
+        if tag == "meta" and self.skip == ["head"] and not self.description:
+            fields = dict(attrs)
+            label = fields.get("name") or fields.get("property") or ""
+            if label.lower() in ("description", "og:description"):
+                self.description = " ".join((fields.get("content") or "")[:1200].split())
         if tag in self.hidden:
             self.skip.append(tag)
         elif tag in ("relative-time", "time") and not self.skip:
@@ -115,7 +134,7 @@ class _Visible(HTMLParser):
 
 def _get(url, kind, stop, deadline):
     p = urlsplit(url)
-    timeout = min(6, max(.5, deadline - time.monotonic()))
+    timeout = min(12 if kind == "website" else 6, max(.5, deadline - time.monotonic()))
     conn = _HTTPS(p.hostname, timeout=timeout, context=ssl.create_default_context())
     try:
         target = quote(p.path or "/", safe="/:@-._~!$&'()*+,;=%")
@@ -161,6 +180,8 @@ def _get(url, kind, stop, deadline):
             parser.feed(text)
             parser.close()
             text = " ".join(" ".join(parser.parts).split())
+            if kind == "website" and len(text)<60 and len(parser.description)>=30:
+                text = "官网页面摘要 " + parser.description + ("\n" + text if text else "")
         elif kind != "search":
             raise Unavailable("未返回预期格式")
     if not text.strip():
@@ -185,6 +206,8 @@ class Reader:
         self.emit, self.stop = emit, stop
         self.repos = repos
         self.plugin = None
+        self.borrowed_plugin = False
+        self.plugin_sources = set()
         self.deadline = time.monotonic() + 28
         self.count = 0
         self.sources = {}
@@ -193,7 +216,7 @@ class Reader:
         self.cache = {}
 
     def close(self):
-        if self.plugin:
+        if self.plugin and not self.borrowed_plugin:
             self.plugin.close()
 
     def _backup(self, url, label, kind):
@@ -215,8 +238,12 @@ class Reader:
         self.count += 1
         info = dict(id=str(self.count), label="Codex GitHub 插件 · " + label, url=url, kind=kind)
         self.emit({"type":"web", "visit":dict(info, status="running", detail="匿名接口限流，使用只读插件")})
+        started = time.monotonic()
         raw = self.plugin.read(url)
+        if self.borrowed_plugin:
+            self.deadline += time.monotonic() - started
         if raw:
+            self.plugin_sources.add(url)
             self.cache[url] = raw
             self.sources[url] = _source(url, kind)
             result = dict(info, status="success", sourceUrl=self.sources[url])

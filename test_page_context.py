@@ -47,7 +47,9 @@ class PageTests(unittest.TestCase):
             self.scope = events[0]
             payload = json.loads(call.call_args.args[0])
             self.assertEqual(payload["用户问题"], question)
-            self.assertEqual(payload["最近对话"], self.prior)
+            self.assertEqual(payload["最近对话"], [
+                dict(t,content=t["content"].split("] ",1)[-1]) if t["role"]=="user" else t
+                for t in self.prior])
             context = payload["本机归档"]
             self.assertLessEqual(len(context), LIMIT)
             sources = next(event for event in events if event["type"] == "sources")
@@ -89,7 +91,9 @@ class PageTests(unittest.TestCase):
         self.assertEqual([meta["页码"], meta["筛选后总数"], meta["起始日"]], [2, 16, "2026-12-23"])
         self.assertEqual(extract(text, "本页 2026-12-28 至 2026-12-29 周榜"), [[1, 1, 2, "2026-12-28", 2]])
         self.assertEqual(extract(text, "本页 2026-12-29 日榜"), [[1, 1, "Go", 1, 11]])
-        self.assertEqual(extract(text, "历史窗口")["有快照天数"], 2)
+        # The page still shows the selected week, but an undated history
+        # question can also reach the older snapshot.
+        self.assertEqual(extract(text, "历史窗口")["有快照天数"], 3)
 
     def test_cross_and_missing_bookmarks(self):
         text = self.ask("对比当前项目", page="cross")

@@ -2,11 +2,13 @@
 import json
 import re
 from collections import Counter, defaultdict
+import app_store
 
 
 def read_tags(data):
     try:
-        store = json.loads((data.parent / "tags/projects.json").read_bytes())
+        store = (app_store.state("tags", {})[0] if app_store.enabled() else
+                 json.loads((data.parent / "tags/projects.json").read_bytes()))
         assignments = store["assignments"]
         if not isinstance(assignments, dict):
             return [], {}

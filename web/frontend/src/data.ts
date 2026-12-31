@@ -38,7 +38,7 @@ export type Point = { date: string; stars_total: number | null } & Record<
   Period,
   number | null
 >
-export type Page = "hot" | "history" | "cross" | "saved" | "tags" | "agent"
+export type Page = "hot" | "history" | "cross" | "saved" | "tags" | "knowledge" | "diy" | "agent"
 export const fmt = (n?: number | null) =>
   n == null ? "—" : n.toLocaleString("en-US")
 export const brief = (r: Repo) =>

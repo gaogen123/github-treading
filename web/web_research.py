@@ -93,7 +93,7 @@ def _targets(data, question, prior, page, day, period, intents):
     if page and (len(visible) == 1 or re.search(r"本页|这页|当前页|这几|这些|当前列表|当前项目", question)):
         return [r for r in visible if r]
     if re.search(r"它|上述|上面|刚才|这个|该项目|那|呢|再|继续|最新|版本|官网|功能|评价|架构|README|竞品|安装", question, re.I):
-        for item in reversed(prior):
+        for item in reversed(prior[-8:]):
             relevant, _ = matches(item.get("content", ""))
             if relevant:
                 return relevant if "compare" in intents else relevant[:1]
